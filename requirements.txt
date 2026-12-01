@@ -1,0 +1,11 @@
+pyyaml
+anthropic>=2.14
+requests
+beautifulsoup4
+pypdf
+flask
+python-dotenv
+streamlit>=1.40
+httpx
+pandas
+pymupdf

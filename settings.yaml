@@ -1,0 +1,83 @@
+me:
+  name: "Hardik Agarwal"
+  gmail: "agarwalhardik549@gmail.com"          # <-- the Gmail you send from (needs 2FA + an App Password in .env)
+  college: "VIT Bhopal (B.Tech CSE, 2028)"
+  github: "https://github.com/HARDIK-WEB-OSS"
+  linkedin: "https://www.linkedin.com/in/hardik-agarwal-578238333"
+  resume_pdf: "resume.pdf"                # put the file next to hunt.py; used to build your profile
+  resume_url: ""                          # <-- public link to the PDF (Google Drive "anyone with link"); goes in every email footer
+  # Anything not on the resume that should inform matching and emails:
+  extra_context: |
+    LexAgent: a 6-agent legal contract pipeline (legal-BERT, CUAD, ChromaDB) at 94.4% clause accuracy / 92.6% macro F1,
+    with an offline eval framework against a regex baseline.
+    Codebase Onboarding Agent: CodeBERT + AST dual-layer retrieval agent (ChromaDB, FastAPI), 80% retrieval precision,
+    0.56s latency, live on HuggingFace Spaces.
+    EvalCI: prompt-regression CI tool (GitHub Actions, LLM-as-judge, semantic scoring), zero false positives across pipeline versions.
+
+search:
+  goal: "AI/ML, NLP, LLM, or data-science internship (or new-grad role) in India or remote, for a B.Tech CSE student graduating in 2028"
+  country: in
+  # Queries sent to JSearch (Google Jobs: LinkedIn, Naukri, Indeed, Glassdoor...) and Adzuna. Each query = 1 request/day.
+  queries:
+    - "machine learning intern"
+    - "AI intern"
+    - "NLP intern"
+    - "LLM intern"
+    - "data science intern"
+    - "generative AI intern"
+  # Cheap filters before any AI tokens are spent (whole-word matches, case-insensitive):
+  keywords: [machine learning, ml, ai, artificial intelligence, nlp, llm, llms, genai, generative ai, deep learning,
+             data science, data scientist, computer vision, rag, pytorch, tensorflow, transformers, applied scientist]
+  level_title: [intern, interns, internship, internships, trainee, apprentice, graduate, new grad, fresher, freshers,
+                entry level, entry-level, junior, campus, university, summer, student, early career]
+  exclude_title: [senior, sr, staff, principal, lead, manager, director, head, vp, architect, distinguished]
+  locations: [india, ind, bengaluru, bangalore, hyderabad, pune, mumbai, delhi, new delhi, gurugram, gurgaon, noida,
+              chennai, kolkata, ahmedabad, jaipur, indore, bhopal]
+  remote_ok: true                         # also keep "Remote" roles, unless tied to a region below
+  exclude_remote_regions: [us, usa, united states, uk, united kingdom, emea, europe, canada, germany, france, ireland,
+                           netherlands, spain, poland, brazil, mexico, latam, americas, north america, australia, japan,
+                           singapore, new york, san francisco, london, seattle, toronto]
+  min_score: 65                           # Claude's 0-100 fit score; below this the job is dropped
+  exclude_companies: []
+
+contacts:
+  hunter_monthly_searches: 25             # Hunter free plan quota; the script never exceeds it
+  hunter_monthly_verifications: 50
+  min_contacts_per_company: 2             # stop auto-searching a company once it has this many
+  max_per_company: 2                      # emails per company (e.g. 1 recruiter + 1 engineer)
+
+sending:
+  warmup_start: 8                         # day 1 cap
+  warmup_step: 3                          # +3 per day...
+  daily_cap: 25                           # ...up to this. Keep it low: personal Gmail + cold email = spam risk above this
+  delay_seconds: [90, 300]                # random gap between emails
+  draft_batch: 30                         # max new drafts per `draft` run
+
+followup:
+  enabled: false                          # true = after N days with no reply, draft ONE in-thread follow-up (you still review it)
+  after_days: 6
+
+# true = use NO third-party APIs or keys at all (JSearch, Adzuna, Hunter, GitHub, Anthropic are ignored even if set).
+#   Jobs: company career boards listed in companies.yaml (public, no key, no limit).
+#   Contacts: /hunt finds them by web research inside Claude Code, plus `import-contacts` CSVs.
+#   Only Gmail (your own login, for send/sync) is still used.
+no_api: true
+
+research:
+  max_searches: 2                         # web searches per company in /hunt (fewer = less Claude usage)
+
+ai:
+  mode: claude-code                       # claude-code = free: AI steps run inside Claude Code via /hunt (no API key)
+                                          # api = fully automatic via paid Anthropic API (needs ANTHROPIC_API_KEY)
+
+models:                                   # used only when ai.mode is api
+  writer: claude-opus-5-5
+  matcher: claude-opus-5-5
+  research: claude-opus-5-5
+
+# Dashboard (app.py) email drafting: Groq free tier first (GROQ_API_KEY in .env, optional),
+# then local Ollama, then templates/initial.txt. Model names live here, not in code.
+llm:
+  groq_models: [llama-3.3-70b-versatile, openai/gpt-oss-120b]
+  ollama_model: qwen2.5:3b
+  max_words: 120

@@ -1,0 +1,74 @@
+# Companies whose public job boards are polled directly (free, no key, no limit).
+# Every slug below was checked to return live jobs on 2026-11-28. Re-check any time: python hunt.py check-boards
+#
+# Large companies that use Workday / their own portals (Google, Microsoft, Amazon, TCS, Infosys, Adobe...)
+# are NOT listed here: their jobs come in through JSearch (Google Jobs) instead.
+#
+# Add a company:  - {name: Acme, domain: acme.com, ats: greenhouse|lever|ashby, slug: acme, github_org: acme}
+#   - find the slug from its careers page URL: boards.greenhouse.io/<slug>, jobs.lever.co/<slug>, jobs.ashbyhq.com/<slug>
+#   - github_org is optional: public members with a public email become referral contacts.
+companies:
+  # --- India-based / big India hiring ---
+  - {name: Sarvam AI,  domain: sarvam.ai,     ats: ashby,      slug: sarvam,   github_org: sarvamai}
+  - {name: Atlan,      domain: atlan.com,     ats: ashby,      slug: atlan}
+  - {name: Groww,      domain: groww.in,      ats: greenhouse, slug: groww}
+  - {name: Meesho,     domain: meesho.com,    ats: lever,      slug: meesho}
+  - {name: CRED,       domain: cred.club,     ats: lever,      slug: cred}
+  - {name: Paytm,      domain: paytm.com,     ats: lever,      slug: paytm}
+  - {name: Zeta,       domain: zeta.tech,     ats: lever,      slug: zeta}
+  - {name: FamPay,     domain: fampay.in,     ats: lever,      slug: fampay}
+  - {name: Druva,      domain: druva.com,     ats: greenhouse, slug: druva}
+  # --- Global companies with India offices ---
+  - {name: Databricks, domain: databricks.com,  ats: greenhouse, slug: databricks, github_org: databricks}
+  - {name: MongoDB,    domain: mongodb.com,     ats: greenhouse, slug: mongodb,    github_org: mongodb}
+  - {name: Elastic,    domain: elastic.co,      ats: greenhouse, slug: elastic,    github_org: elastic}
+  - {name: Stripe,     domain: stripe.com,      ats: greenhouse, slug: stripe,     github_org: stripe}
+  - {name: Cloudflare, domain: cloudflare.com,  ats: greenhouse, slug: cloudflare, github_org: cloudflare}
+  - {name: Datadog,    domain: datadoghq.com,   ats: greenhouse, slug: datadog,    github_org: DataDog}
+  - {name: Okta,       domain: okta.com,        ats: greenhouse, slug: okta}
+  - {name: Zscaler,    domain: zscaler.com,     ats: greenhouse, slug: zscaler}
+  - {name: Rubrik,     domain: rubrik.com,      ats: greenhouse, slug: rubrik}
+  - {name: Samsara,    domain: samsara.com,     ats: greenhouse, slug: samsara}
+  - {name: Twilio,     domain: twilio.com,      ats: greenhouse, slug: twilio,     github_org: twilio}
+  - {name: GitLab,     domain: gitlab.com,      ats: greenhouse, slug: gitlab}
+  - {name: Coinbase,   domain: coinbase.com,    ats: greenhouse, slug: coinbase,   github_org: coinbase}
+  - {name: Airbnb,     domain: airbnb.com,      ats: greenhouse, slug: airbnb,     github_org: airbnb}
+  - {name: Pinterest,  domain: pinterest.com,   ats: greenhouse, slug: pinterest,  github_org: pinterest}
+  - {name: Dropbox,    domain: dropbox.com,     ats: greenhouse, slug: dropbox}
+  - {name: Intercom,   domain: intercom.com,    ats: greenhouse, slug: intercom}
+  - {name: Palantir,   domain: palantir.com,    ats: lever,      slug: palantir,   github_org: palantir}
+  - {name: Spotify,    domain: spotify.com,     ats: lever,      slug: spotify,    github_org: spotify}
+  # --- AI labs / AI-first (mostly US/remote; location filter drops what doesn't fit) ---
+  - {name: Anthropic,  domain: anthropic.com,   ats: greenhouse, slug: anthropic,  github_org: anthropics}
+  - {name: OpenAI,     domain: openai.com,      ats: ashby,      slug: openai,     github_org: openai}
+  - {name: Cohere,     domain: cohere.com,      ats: ashby,      slug: cohere,     github_org: cohere-ai}
+  - {name: Scale AI,   domain: scale.com,       ats: greenhouse, slug: scaleai,    github_org: scaleapi}
+  - {name: Perplexity, domain: perplexity.ai,   ats: ashby,      slug: perplexity}
+  - {name: ElevenLabs, domain: elevenlabs.io,   ats: ashby,      slug: elevenlabs}
+  - {name: Writer,     domain: writer.com,      ats: ashby,      slug: writer}
+  - {name: Replit,     domain: replit.com,      ats: ashby,      slug: replit,     github_org: replit}
+  - {name: Modal,      domain: modal.com,       ats: ashby,      slug: modal,      github_org: modal-labs}
+  - {name: Notion,     domain: notion.so,       ats: ashby,      slug: notion}
+  - {name: Harvey,     domain: harvey.ai,       ats: ashby,      slug: harvey}
+  # --- Added 2026-11-30: India AI / dev-tools companies with India roles (probed live) ---
+  - {name: Enterpret,    domain: enterpret.com,    ats: greenhouse, slug: enterpret}
+  - {name: HackerRank,   domain: hackerrank.com,   ats: greenhouse, slug: hackerrank}
+  - {name: Observe.AI,   domain: observe.ai,       ats: greenhouse, slug: observeai}
+  - {name: InMobi,       domain: inmobi.com,       ats: greenhouse, slug: inmobi}
+  - {name: Glance,       domain: glance.com,       ats: greenhouse, slug: glance}
+  - {name: TrueFoundry,  domain: truefoundry.com,  ats: greenhouse, slug: truefoundry}
+  - {name: HighRadius,   domain: highradius.com,   ats: greenhouse, slug: highradius}
+  - {name: Turing,       domain: turing.com,       ats: greenhouse, slug: turing}
+  - {name: Composio,     domain: composio.dev,     ats: ashby,      slug: composio}
+  - {name: Ema,          domain: ema.co,           ats: ashby,      slug: ema}
+  - {name: SigNoz,       domain: signoz.io,        ats: ashby,      slug: signoz}
+  - {name: Tekion,       domain: tekion.com,       ats: ashby,      slug: tekion}
+  - {name: Snowflake,    domain: snowflake.com,    ats: ashby,      slug: snowflake}
+  - {name: LangChain,    domain: langchain.com,    ats: ashby,      slug: langchain}
+  - {name: Cerebras,     domain: cerebras.net,     ats: ashby,      slug: cerebras}
+  - {name: Cursor,       domain: cursor.com,       ats: ashby,      slug: cursor}
+  - {name: Anyscale,     domain: anyscale.com,     ats: ashby,      slug: anyscale}
+  - {name: Supabase,     domain: supabase.com,     ats: ashby,      slug: supabase}
+  - {name: Unstructured, domain: unstructured.io,  ats: ashby,      slug: unstructured}
+  - {name: Mindtickle,   domain: mindtickle.com,   ats: lever,      slug: mindtickle}
+  - {name: Level AI,     domain: thelevel.ai,      ats: lever,      slug: levelai}
