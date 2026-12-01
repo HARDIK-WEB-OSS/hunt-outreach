@@ -1,4 +1,3 @@
-# secrets and personal data (never commit)
 .env
 resume.pdf
 data/
@@ -6,7 +5,8 @@ contacts.csv
 sent.db
 .claude/settings.local.json
 
-# python
 .venv/
 __pycache__/
 *.pyc
+
+.claude\skills\hunt
