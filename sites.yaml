@@ -1,0 +1,131 @@
+# X-ray search sites. Edit freely.
+# groups: job boards per region. "locations" = which Location filter values use the group ("all" = always used).
+#   Global in the Location filter uses every group.
+# sites: domain -> job: regex a single job post URL path must match. Sites without "job" use default_drop.
+# people_sources: domains searched by Find referrers (all LinkedIn country subdomains are matched automatically).
+
+default_drop: '(?i)(/search|/jobs/?$|/careers/?$|/browse|/category|/categories|/tag/|/tags/|/l-|/q-|/s-|/in-|/locations?/|/companies/?$|[?&](q|query|keywords|k)=)'
+
+groups:
+  ats:
+    label: ATS / career pages
+    locations: all
+    sites:
+      boards.greenhouse.io: {job: '/jobs/\d+'}
+      job-boards.greenhouse.io: {job: '/jobs/\d+'}
+      jobs.lever.co: {job: '^/[^/]+/[0-9a-f-]{20,}'}
+      jobs.ashbyhq.com: {job: '^/[^/]+/[0-9a-f-]{20,}'}
+      apply.workable.com: {job: '/j/[A-Z0-9]+'}
+      myworkdayjobs.com: {job: '/job/'}
+      jobs.smartrecruiters.com: {job: '^/[^/]+/\d+'}
+      bamboohr.com/careers: {job: '/careers/\d+'}
+      recruitee.com: {job: '/o/'}
+      teamtailor.com: {job: '/jobs/\d+'}
+      jobs.personio.com: {job: '/job/\d+'}
+      breezy.hr: {job: '/p/'}
+      careers.icims.com: {job: '/jobs/\d+'}
+      jobvite.com: {job: '/job/'}
+      wellfound.com: {job: '/jobs/\d+'}
+  global:
+    label: Global job boards
+    locations: all
+    sites:
+      linkedin.com/jobs: {job: '/jobs/view/'}
+      indeed.com: {job: '(/viewjob|/rc/clk|/m/basecamp/viewjob|jk=)'}
+      glassdoor.com: {job: '(/job-listing/|/partner/jobListing)'}
+      monster.com: {job: '/job-openings/'}
+      ziprecruiter.com: {job: '/c/[^/]+/Job/'}
+      simplyhired.com: {job: '/job/'}
+      careerbuilder.com: {job: '/job/'}
+      dice.com: {job: '/job-detail/'}
+      builtin.com: {job: '/job/'}
+      welcometothejungle.com: {job: '/jobs/[^/]+$'}
+      ycombinator.com/companies: {job: '/companies/[^/]+/jobs/[^/]+'}
+      workatastartup.com: {job: '/jobs/\d+'}
+  remote:
+    label: Remote job boards
+    locations: all
+    sites:
+      weworkremotely.com: {job: '/remote-jobs/[^/]+$'}
+      remoteok.com: {job: '/remote-jobs/\d+'}
+      remotive.com: {job: '/remote-jobs/[^/]+/[^/]+'}
+      himalayas.app: {job: '/companies/[^/]+/jobs/[^/]+'}
+      jobicy.com: {job: '/jobs/\d+'}
+      workingnomads.com: {job: '/jobs/[^/]+'}
+      remote.co: {job: '/job/'}
+      flexjobs.com: {job: '/publicjobs/'}
+      justremote.co: {job: '/remote-[^/]+-jobs/[^/]+'}
+      nodesk.co: {job: '/remote-jobs/[^/]+/$'}
+  india:
+    label: India
+    locations: [India]
+    sites:
+      naukri.com: {job: 'job-listings-'}
+      internshala.com: {job: '/(internship|job)/detail/'}
+      foundit.in: {job: '/job/'}
+      instahyre.com: {job: '/job-\d+'}
+      cutshort.io: {job: '/job/'}
+      hirist.tech: {job: '/j/'}
+      iimjobs.com: {job: '/j/'}
+      unstop.com: {job: '/(jobs|internships)/[^/]+-\d+'}
+      apna.co: {job: '/job/'}
+      shine.com: {job: '/jobs/[^/]+/[^/]+/\d+'}
+      timesjobs.com: {job: 'job-detail'}
+  us_canada:
+    label: US / Canada
+    locations: [US]
+    sites:
+      joinhandshake.com: {job: '/jobs/\d+'}
+      indeed.ca: {job: '(/viewjob|/rc/clk|jk=)'}
+      jobbank.gc.ca: {job: '/jobposting/\d+'}
+  uk_europe:
+    label: UK / Europe
+    locations: [Europe]
+    sites:
+      reed.co.uk: {job: '/jobs/[^/]+/\d+'}
+      totaljobs.com: {job: '/job/'}
+      cwjobs.co.uk: {job: '/job/'}
+      stepstone.de: {job: '/stellenangebote--'}
+      xing.com: {job: '/jobs/[^/]+-\d+'}
+      arbeitnow.com: {job: '/jobs/companies/'}
+      berlinstartupjobs.com: {job: '/[^/]+/[^/]+-\d+/?$'}
+      eu-startups.com: {job: '/job/'}
+      jobs.ch: {job: '/vacancies/detail/'}
+      jobindex.dk: {job: '/(vis-job|jobannonce)/'}
+  middle_east:
+    label: Middle East
+    locations: []
+    sites:
+      bayt.com: {job: '/job/'}
+      naukrigulf.com: {job: '-jid-'}
+      gulftalent.com: {job: '/jobs/[^/]+-\d+'}
+  apac:
+    label: APAC
+    locations: []
+    sites:
+      seek.com.au: {job: '/job/\d+'}
+      seek.co.nz: {job: '/job/\d+'}
+      jobstreet.com: {job: '/job/'}
+      jobsdb.com: {job: '/job/'}
+      mycareersfuture.gov.sg: {job: '/job/'}
+      wantedly.com: {job: '/projects/\d+'}
+      glints.com: {job: '/opportunities/jobs/'}
+  latam_africa:
+    label: LatAm / Africa
+    locations: []
+    sites:
+      computrabajo.com: {job: '/ofertas-de-trabajo/oferta-'}
+      bumeran.com: {job: '/empleos/'}
+      jobberman.com: {job: '/listings/'}
+      pnet.co.za: {job: '/jobs--'}
+
+people_sources:
+  linkedin: [linkedin.com/in]
+  xing: [xing.com/profile]
+  wantedly: [wantedly.com/id]
+  maimai: [maimai.cn]
+  github: [github.com]
+  x: [x.com, twitter.com]
+  profiles: [wellfound.com/u, read.cv, polywork.com]
+  blogs: [medium.com, dev.to, substack.com, hashnode.dev]
+  events: [sessionize.com, meetup.com, confengine.com]

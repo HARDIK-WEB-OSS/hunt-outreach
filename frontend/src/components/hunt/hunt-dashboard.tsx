@@ -10,6 +10,7 @@ import {
   FileText,
   GraduationCap,
   Inbox,
+  Users,
   Linkedin,
   LogOut,
   Mail,
@@ -41,10 +42,11 @@ import { JobCard, tone, type CardAction } from "@/components/hunt/job-card";
 import { MultiSelect } from "@/components/hunt/multi-select";
 import { ResumeInput } from "@/components/hunt/resume-input";
 import { SettingsView } from "@/components/hunt/settings";
+import { PeoplePanel, ReferralsView, XraySection } from "@/components/hunt/xray";
 import { Logo } from "@/components/hunt/logo";
 import { ThemeToggle } from "@/components/hunt/theme-toggle";
 
-type DashboardTab = "Jobs" | "Drafts" | "Applied" | "Sent" | "Hidden" | "Settings";
+type DashboardTab = "Jobs" | "Drafts" | "Applied" | "Sent" | "Hidden" | "Referrals" | "Settings";
 type View = "all" | "short" | "startups" | "big" | "email" | "notapplied" | "open";
 
 const ROLES = ["Internship", "Full-time", "Part-time", "Contract"];
@@ -55,7 +57,8 @@ const VIEWS: [View, string][] = [["all", "All"], ["short", "Shortlisted"], ["sta
 const PAGE = 60;
 const BATCH = 25;
 const TASK_LABEL: Record<string, string> = { search: "Finding jobs", contacts: "Finding contacts", drafts: "Drafting",
-  send: "Sending", sync: "Checking replies", autofill: "Auto-fill" };
+  send: "Sending", sync: "Checking replies", autofill: "Auto-fill", xray: "X-ray search", people: "Finding people",
+  referrers: "Finding referrers" };
 const LINK_ICON: Record<string, ReactNode> = { "LinkedIn Jobs": <Linkedin />, Naukri: <Building2 />,
   Internshala: <GraduationCap />, Indeed: <Search />, Wellfound: <Rocket />, "YC Work at a Startup": <Sparkles /> };
 
@@ -102,6 +105,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
   const [view, setView] = useState<View>("all");
   const [showViews, setShowViews] = useState(false);
   const [limit, setLimit] = useState(PAGE);
+  const [panel, setPanel] = useState<{ key: string; tab: "people" | "referrers" } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const tracked = useRef(new Set<string>());
 
@@ -142,6 +146,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
     }
     if (kind === "send") { void loadDrafts(); toast.message("Sending finished. See the Sent tab."); }
     if (kind === "sync") toast.success("Replies, bounces and unsubscribes updated");
+    if (kind === "xray") { void loadJobs(); const x = r as { added: number }; toast.success(`X-ray added ${x.added} new job${x.added === 1 ? "" : "s"}`); }
     if (kind === "autofill") {
       const x = r as { filled: string[]; left: string[] };
       toast.message(`Auto-fill: ${x.filled.length} fields filled`, { description: x.left.length ? `Left for you: ${x.left.slice(0, 6).join("; ")}` : undefined });
@@ -225,6 +230,8 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
         await api.applied([job.key]);
         patchJobs([job.key], { applied: true });
         void refreshState();
+      } else if (action === "people" || action === "referrers") {
+        setPanel({ key: job.key, tab: action });
       } else if (action === "hide") {
         await api.hide([job.key]);
         setJobs((js) => js.filter((j) => j.key !== job.key));
@@ -262,6 +269,13 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
     } catch (e) { toast.error(errText(e)); }
   };
 
+  const runXray = async () => {
+    try {
+      const { task } = await api.xrayJobs(filters);
+      track(task, afterTask("xray"));
+    } catch (e) { toast.error(errText(e)); }
+  };
+
   const findJobs = async () => {
     try {
       const { task } = await api.search(filters);
@@ -284,6 +298,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
     { name: "Applied", count: st?.applied ?? 0, icon: Check },
     { name: "Sent", count: st?.sent ?? 0, icon: Send },
     { name: "Hidden", count: st?.hidden ?? 0, icon: Inbox },
+    { name: "Referrals", count: st?.referrals ?? 0, icon: Users },
   ];
 
   return (
@@ -317,6 +332,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
       <div className="hunt-workspace">
         {sidebarOpen || mobileSidebarOpen ? (
           <Sidebar st={st} setSt={setSt} filters={filters} setFilters={setFilters} onFindJobs={findJobs} searching={searching}
+            onXray={runXray} xraying={running.some((t) => t.kind === "xray")}
             searchTask={running.find((t) => t.kind === "search")} name={name} email={account.email}
             onSettings={() => setActiveTab("Settings")} onLogout={onLogout} />
         ) : null}
@@ -440,17 +456,21 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
 
           {activeTab === "Hidden" ? <HiddenView onChange={() => { void loadJobs(); void refreshState(); }} /> : null}
 
+          {activeTab === "Referrals" ? <ReferralsView /> : null}
+
           {activeTab === "Settings" ? (
             <SettingsView me={me} account={account} setAccount={setAccount} onDeleted={onLogout} />
           ) : null}
         </main>
       </div>
+      {panel ? <PeoplePanel jobKey={panel.key} tab={panel.tab} onClose={() => { setPanel(null); void refreshState(); }} track={track} afterTask={afterTask} /> : null}
     </div>
   );
 }
 
-function Sidebar({ st, setSt, filters, setFilters, onFindJobs, searching, searchTask, name, email, onSettings, onLogout }: {
+function Sidebar({ st, setSt, filters, setFilters, onFindJobs, searching, searchTask, name, email, onSettings, onLogout, onXray, xraying }: {
   st: AppState | null; setSt: (s: AppState) => void; filters: SearchReq; setFilters: (f: SearchReq) => void;
+  onXray: () => void; xraying: boolean;
   onFindJobs: () => void; searching: boolean; searchTask?: Task; name: string; email: string;
   onSettings: () => void; onLogout: () => void;
 }) {
@@ -503,6 +523,8 @@ function Sidebar({ st, setSt, filters, setFilters, onFindJobs, searching, search
           {searching ? <p className="hx-help hx-small">{searchTask?.message} · keeps running if you close this tab</p> : null}
         </section>
 
+        <XraySection filters={filters} onRun={onXray} running={xraying} />
+
         <section className="hunt-sidebar-section hunt-platforms-section">
           <div className="hunt-sidebar-heading"><span>QUICK LINKS</span><span className="hunt-live-dot" title="Searches with your filters" /></div>
           <div className="hunt-platform-links">
@@ -545,7 +567,7 @@ function DraftsView({ drafts, setDrafts, account, sending, track, afterTask, onS
 
   const filtered = drafts.filter((d) => `${d.job.company} ${d.job.title}`.toLowerCase().includes(draftSearch.toLowerCase()));
   const selected = drafts.find((d) => d.id === selectedId) ?? filtered[0];
-  const approved = drafts.filter((d) => d.kind === "email" && d.approve && !d.queued && !d.error);
+  const approved = drafts.filter((d) => d.kind === "email" && d.approve && !d.queued && !d.error && !d.guessed);
 
   useEffect(() => {
     if (selected) setEdit({ to: selected.to ?? "", subject: selected.subject ?? "", body: selected.body ?? "" });
@@ -571,7 +593,9 @@ function DraftsView({ drafts, setDrafts, account, sending, track, afterTask, onS
       if (what === "delete") { await api.deleteDraft(selected.id); setDrafts((ds) => ds.filter((x) => x.id !== selected.id)); }
       if (what === "regenerate") { const { task } = await api.regenerate(selected.id); track(task, afterTask("drafts")); }
       if (what === "approve") replace(await api.editDraft(selected.id, { approve: !selected.approve }));
-      if (what === "send") { const r = await api.send([selected.id]); track(r.task, afterTask("send")); toast.success(`${r.queued} queued for sending`); setDrafts((ds) => ds.map((x) => (x.id === selected.id ? { ...x, queued: true } : x))); }
+      if (what === "send") {
+        if (selected.guessed && !window.confirm(`${selected.to} is a GUESSED address (UNVERIFIED). It may bounce or reach the wrong person. Send anyway?`)) return;
+        const r = await api.send([selected.id], !!selected.guessed); track(r.task, afterTask("send")); toast.success(`${r.queued} queued for sending`); setDrafts((ds) => ds.map((x) => (x.id === selected.id ? { ...x, queued: true } : x))); }
       if (what === "copy") { await navigator.clipboard.writeText(edit.body); toast.success("Message copied"); }
     } catch (e) { toast.error(errText(e)); }
   };
@@ -642,7 +666,8 @@ function DraftsView({ drafts, setDrafts, account, sending, track, afterTask, onS
                   <span className={`hunt-draft-avatar hunt-draft-avatar--${tone(selected.job.company)}`}>{selected.job.company.charAt(0).toUpperCase()}</span>
                   <div><h2>{selected.job.company}</h2><p>{selected.job.title}{selected.model ? ` · written by ${selected.model}` : ""}</p></div>
                 </div>
-                <span className={`hunt-editor-status${good ? "" : " hx-warn"}`}><span /> {status}</span>
+                <span className="hx-row">{selected.guessed ? <span className="hx-unverified" title="Guessed from a name pattern. Sending asks you to confirm.">UNVERIFIED ADDRESS</span> : null}
+                <span className={`hunt-editor-status${good ? "" : " hx-warn"}`}><span /> {status}</span></span>
               </div>
               {selected.error ? (
                 <p className="hx-result is-bad hx-block">{selected.error}</p>

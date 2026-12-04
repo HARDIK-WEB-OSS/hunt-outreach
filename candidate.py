@@ -35,7 +35,10 @@ SYSTEM = """Extract facts from a resume. Return JSON with exactly these keys:
 "grad_year": integer year of (expected) graduation for that degree, or null,
 "currently_studying": true or false,
 "years_experience": full-time professional experience in years as a number (internships and projects count as 0),
-"skills": list of up to 30 technical skills exactly as written in the resume.
+"skills": list of up to 30 technical skills exactly as written in the resume,
+"college": name of the college or university for that degree, or "",
+"city": the candidate's current city if stated, or "",
+"country": the candidate's country if stated or clear from the college/city, or "".
 Only use what the resume says. Do not guess."""
 
 
@@ -56,7 +59,7 @@ def extract_profile(text: str) -> tuple[dict, str]:
         cache = json.loads(_cache_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
-    if key in cache:
+    if key in cache and "country" in cache[key]:
         return cache[key], ""
     try:
         prof, _ = chat_json(SYSTEM, text[:8000], temperature=0)

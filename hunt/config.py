@@ -11,7 +11,7 @@ DATA = Path(os.environ.get("DATA_DIR") or ROOT / "data").resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 
 USER_KEYS = {"GMAIL_APP_PASSWORD", "GROQ_API_KEY", "GEMINI_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY",
-             "GITHUB_TOKEN", "HUNTER_API_KEY", "TAVILY_API_KEY"}
+             "GITHUB_TOKEN", "HUNTER_API_KEY", "TAVILY_API_KEY", "SERPAPI_KEY"}
 
 
 def _user():

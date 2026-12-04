@@ -6,7 +6,7 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
@@ -22,7 +22,9 @@ import finder
 import jobs
 import keytests
 import mailer as mail
+import notes
 import worker
+import xray
 from hunt import db, mailer as hmailer
 from hunt.config import ROOT, settings
 from userctx import CURRENT, User, submit
@@ -395,6 +397,7 @@ def state(u: User = Depends(auth)):
     return {"resume_name": S["resume_name"], "profile": S["profile"], "profile_note": S["profile_note"],
             "status": S["status"], "fetch_secs": S["fetch_secs"], "jobs": len(S["jobs"]), "short": len(S["short"]),
             "drafts": len(S["drafts"]), "hidden": len(S["hidden"]) + len(S["rejected"]),
+            "referrals": len(S.get("referrals", [])),
             "filters": S["filters"], "tasks": worker.active(u.id), **_today_counts(u),
             "account": accounts.public(u.id)}
 
@@ -736,6 +739,7 @@ def delete_draft(did: str, u: User = Depends(auth)):
 
 class SendReq(BaseModel):
     ids: list[str] = []
+    confirm_guessed: bool = False
 
 
 def _send_log(u: User):
@@ -754,7 +758,9 @@ def send(r: SendReq, u: User = Depends(auth)):
     s = st(u)
     pool = [d for d in s.S["drafts"].values() if d.get("kind") == "email" and not d.get("error")
             and not d.get("queued")]
-    chosen = [d for d in pool if d["id"] in set(r.ids)] if r.ids else [d for d in pool if d.get("approve")]
+    chosen = [d for d in pool if d["id"] in set(r.ids)] if r.ids else [d for d in pool if d.get("approve") and not d.get("guessed")]
+    if any(d.get("guessed") for d in chosen) and not r.confirm_guessed:
+        raise HTTPException(409, "This address is a GUESS (unverified). Confirm to send it anyway.")
     if r.ids:
         for d in chosen:
             d["approve"] = True
@@ -820,6 +826,224 @@ def history(u: User = Depends(auth)):
             "EXISTS(SELECT 1 FROM drafts d WHERE d.job_id=j.id AND d.replied=1) AS replied "
             "FROM jobs j WHERE j.applied=1 ORDER BY j.applied_at DESC LIMIT 500")]
     return {"sent": sent, "applied": applied}
+
+
+class XrayJobs(BaseModel):
+    roles: list[str] = []
+    locations: list[str] = []
+    modes: list[str] = []
+    keywords: str = ""
+    hide_locked: bool = True
+
+
+@app.get("/api/xray/quota")
+def xray_quota(u: User = Depends(auth)):
+    with as_user(u):
+        return xray.quota(u.id)
+
+
+@app.get("/api/xray/jobs/links")
+def xray_job_links(roles: str = "", locations: str = "", keywords: str = "", u: User = Depends(auth)):
+    return xray.job_links([r for r in roles.split(",") if r], [l for l in locations.split(",") if l], keywords)
+
+
+@app.post("/api/xray/jobs")
+def xray_jobs(x: XrayJobs, u: User = Depends(auth)):
+    s = st(u)
+    if not s.S["resume"]:
+        raise HTTPException(400, "Upload your resume first")
+
+    def run(prog):
+        from candidate import ineligible
+        found, status = xray.run_jobs(x.roles, x.locations, x.keywords, prog)
+        kws = [k.strip().lower() for k in x.keywords.split(",") if k.strip()]
+        terms = list(dict.fromkeys(jobs.resume_terms(s.S["resume"]) +
+                                   [k.lower() for k in (s.S["profile"] or {}).get("skills", [])[:20]]))
+        with s.lock:
+            have = {j["key"] for j in s.S["jobs"]} | {h["key"] for h in s.S["hidden"]}
+            pairs = {(re.sub(r"\W", "", j["company"].lower()), re.sub(r"\W", "", j["title"].lower())) for j in s.S["jobs"]}
+            added, hidden = [], {"duplicate": 0, "not eligible": 0, "US/EU-only": 0, "mode": 0}
+            for j in found:
+                j["key"] = drafts.job_key(j)
+                pair = (re.sub(r"\W", "", j["company"].lower()), re.sub(r"\W", "", j["title"].lower()))
+                if j["key"] in have or pair in pairs:
+                    hidden["duplicate"] += 1
+                    continue
+                if x.modes and j["mode"] not in x.modes:
+                    hidden["mode"] += 1
+                    continue
+                why = ineligible(j, s.S["profile"]) if s.S["profile"] else None
+                if why:
+                    hidden["not eligible"] += 1
+                    s.S["rejected"].append({k: j[k] for k in ("title", "company", "location", "url")} | {"reason": why})
+                    continue
+                j["eligibility"] = "Check post" if j["location"] == "See post" else jobs.eligibility(j)
+                if x.hide_locked and j["eligibility"].startswith("Locked"):
+                    hidden["US/EU-only"] += 1
+                    continue
+                j["score"] = jobs.score(j, terms, kws)
+                j["company_jobs"] = 1
+                have.add(j["key"])
+                pairs.add(pair)
+                added.append(j)
+            s.S["jobs"] = sorted(s.S["jobs"] + added, key=lambda j: -j["score"])
+            s.S["status"]["x-ray"] = (f"{len(added)} added, " + ", ".join(f"{n} {k}" for k, n in hidden.items() if n)
+                                      + " | " + "; ".join(f"{k}: {v}" for k, v in status.items()))
+        return {"added": len(added), "status": status}
+    return {"task": start(u, "work", "xray", run)}
+
+
+def _job_and_people(u: User, key: str):
+    s = st(u)
+    j = by_key(s.S).get(key)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    return s, j, s.S.setdefault("people", {}).setdefault(key, {"people": [], "referrers": [], "notes": []})
+
+
+def _plan(u: User, s: State, j: dict) -> dict:
+    return xray.referral_plan(j, u.me, s.S["profile"] or {})
+
+
+@app.get("/api/xray/people/{key}")
+def xray_people(key: str, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, key)
+    plan = _plan(u, s, j)
+    return {**P, "job": {k: j[k] for k in ("key", "title", "company", "url")}, "plan": plan,
+            "people_links": xray.people_links(j["company"]), "referrer_links": xray.referral_sets(plan)}
+
+
+@app.post("/api/xray/people/{key}")
+def xray_people_run(key: str, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, key)
+
+    def run(prog):
+        prog(0.2, f"searching LinkedIn results for {j['company']}")
+        found, notes = xray.run_people(j["company"])
+        with s.lock:
+            P["people"], P["notes"] = found, notes
+        return {"found": len(found)}
+    return {"task": start(u, "work", "people", run)}
+
+
+@app.post("/api/xray/referrers/{key}")
+def xray_referrers_run(key: str, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, key)
+    plan = _plan(u, s, j)
+
+    def run(prog):
+        prog(0.2, f"searching for people at {j['company']} (max 4 searches)")
+        known = {xray._norm(p["name"]) for p in P["people"]}
+        found, notes = xray.run_referrers(j, plan, known, finder.domain(j))
+        with s.lock:
+            P["referrers"], P["notes"] = found, notes
+        return {"found": len(found)}
+    return {"task": start(u, "work", "referrers", run)}
+
+
+class PersonReq(BaseModel):
+    key: str
+    person_id: str
+    email: str = ""
+
+
+def _find_person(P: dict, pid: str) -> dict:
+    p = next((x for x in P["people"] + P["referrers"] if x["id"] == pid), None)
+    if not p:
+        raise HTTPException(404, "Person not found")
+    return p
+
+
+@app.post("/api/xray/note")
+def xray_note(r: PersonReq, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, r.key)
+    with as_user(u):
+        return notes.linkedin_note(j, s.S["resume"], _find_person(P, r.person_id))
+
+
+@app.post("/api/xray/referral-draft")
+def xray_referral_draft(r: PersonReq, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, r.key)
+    with as_user(u):
+        return notes.referral_request(j, s.S["resume"], u.me.get("resume_url", ""), _find_person(P, r.person_id))
+
+
+@app.post("/api/xray/guess")
+def xray_guess(r: PersonReq, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, r.key)
+    p = _find_person(P, r.person_id)
+    d = finder.domain(j)
+    return xray.guess_emails(p["name"], finder._root(d) if d else "")
+
+
+@app.post("/api/xray/guess/draft")
+def xray_guess_draft(r: PersonReq, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, r.key)
+    p = _find_person(P, r.person_id)
+    email = r.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(400, "Not a valid email")
+
+    def fn():
+        res = drafts.draft_to(j, s.S["resume"], email, f"GUESSED from {p['name']}'s name (UNVERIFIED)")
+        return {**res, "guessed": True}
+    return {"task": _draft_task(u, [(f"guess:{j['key']}:{email}", j, fn)])}
+
+
+class Referral(BaseModel):
+    key: str
+    person_id: str
+    platform: str = ""
+
+
+class RefUpdate(BaseModel):
+    status: str
+
+
+REF_STATUS = ("Requested", "Accepted", "Referred", "No reply")
+
+
+@app.get("/api/referrals")
+def referrals(u: User = Depends(auth)):
+    return st(u).S.get("referrals", [])
+
+
+@app.post("/api/referrals")
+def add_referral(r: Referral, u: User = Depends(auth)):
+    s, j, P = _job_and_people(u, r.key)
+    p = _find_person(P, r.person_id)
+    plat = r.platform or p["platform"]
+    today = date.today()
+    item = {"id": f"{p['id']}:{j['key']}", "name": p["name"], "title": p.get("title", ""), "company": j["company"],
+            "job": j["title"], "job_url": j["url"], "platform": plat, "profile": p["links"].get(plat) or p["url"],
+            "country": p.get("country") or (p.get("location", "").split(",")[-1].strip() if p.get("location") else ""),
+            "contacted": today.isoformat(), "follow_up": (today + timedelta(days=5)).isoformat(), "status": "Requested"}
+    with s.lock:
+        refs = [x for x in s.S.setdefault("referrals", []) if x["id"] != item["id"]]
+        s.S["referrals"] = [item] + refs
+    s.save()
+    return item
+
+
+@app.put("/api/referrals/{rid:path}")
+def update_referral(rid: str, r: RefUpdate, u: User = Depends(auth)):
+    if r.status not in REF_STATUS:
+        raise HTTPException(400, f"Status must be one of {', '.join(REF_STATUS)}")
+    s = st(u)
+    item = next((x for x in s.S.get("referrals", []) if x["id"] == rid), None)
+    if not item:
+        raise HTTPException(404)
+    item["status"] = r.status
+    s.save()
+    return item
+
+
+@app.delete("/api/referrals/{rid:path}")
+def delete_referral(rid: str, u: User = Depends(auth)):
+    s = st(u)
+    s.S["referrals"] = [x for x in s.S.get("referrals", []) if x["id"] != rid]
+    s.save()
+    return {"ok": True}
 
 
 @app.post("/api/autofill/{key}")

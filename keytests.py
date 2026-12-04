@@ -12,6 +12,7 @@ LINKS = {
     "GITHUB_TOKEN": "https://github.com/settings/personal-access-tokens/new",
     "HUNTER_API_KEY": "https://hunter.io/api-keys",
     "TAVILY_API_KEY": "https://app.tavily.com/home",
+    "SERPAPI_KEY": "https://serpapi.com/manage-api-key",
 }
 
 
@@ -48,6 +49,8 @@ def test(name: str, value: str, extra: dict) -> str:
     if name == "TAVILY_API_KEY":
         return _http("POST", "https://api.tavily.com/search", headers={"Authorization": f"Bearer {v}"},
                      json={"query": "test", "max_results": 1})
+    if name == "SERPAPI_KEY":
+        return _http("GET", "https://serpapi.com/account.json", params={"api_key": v})
     if name == "GMAIL_APP_PASSWORD":
         return gmail_login(extra.get("gmail", ""), v)
     return "unknown key"

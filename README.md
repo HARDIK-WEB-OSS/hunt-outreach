@@ -78,9 +78,29 @@ flowchart LR
 | **Drafts** | Edit, check the quoted sources, approve, send |
 | **Applied / Sent** | History, check replies, export CSV |
 | **Hidden** | Jobs you hid, plus jobs you aren't eligible for, with the reason |
+| **Referrals** | People you asked for a referral: status, follow-up reminder after 5 days, and their local working hours |
 | **Settings** | Profile, keys (Replace / Test / Delete), test email, delete account |
 
 Searching, drafting and sending keep running if you close the tab.
+
+## 🔍 X-ray search
+
+```mermaid
+flowchart LR
+    F[Filters + keywords] --> J[🧭 Job X-ray<br/>80+ boards in sites.yaml]
+    C[Job card] --> P[👥 Find people<br/>recruiters · managers]
+    C --> R[🤝 Find referrers<br/>alumni · diaspora · same role/stack/office · builders]
+    R --> T[📋 Referrals tab<br/>status + follow-up]
+```
+
+- **Free mode** opens each Google query in your browser. It's unlimited and needs no key.
+- **Auto mode** runs the searches through Tavily, with SerpApi as a fallback. It shows your remaining quota and caches each query for 6 hours.
+  - Job X-ray makes one search per region group.
+  - Find people makes 2 searches.
+  - Find referrers makes up to 4 searches per company.
+- **The app only uses what search results show** (title, snippet and link). It never opens LinkedIn or any other login-walled page.
+- **Guessed emails** are marked **UNVERIFIED**. They are never part of "Send all", and sending one asks you to confirm.
+- **To change the boards or people sources,** edit `sites.yaml` (grouped by region).
 
 ## 🔑 API keys
 
@@ -94,7 +114,8 @@ Each user adds **their own** keys in the app. They are stored encrypted and show
 | Adzuna | – | More job listings | [link](https://developer.adzuna.com/signup) |
 | GitHub | – | Company website and email | [link](https://github.com/settings/personal-access-tokens/new) |
 | Hunter | – | Published hiring emails | [link](https://hunter.io/api-keys) |
-| Tavily | – | Searches company sites for emails | [link](https://app.tavily.com/home) |
+| Tavily | – | X-ray search in Auto mode, and company-site email search | [link](https://app.tavily.com/home) |
+| SerpApi | – | Backup engine for X-ray search (Google results) | [link](https://serpapi.com/manage-api-key) |
 
 ## ☁️ Host it (Docker)
 

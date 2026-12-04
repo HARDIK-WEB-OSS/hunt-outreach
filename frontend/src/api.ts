@@ -5,7 +5,7 @@ export type Profile = {
 };
 export type SecretName =
   | "GMAIL_APP_PASSWORD" | "GROQ_API_KEY" | "GEMINI_API_KEY" | "ADZUNA_APP_ID" | "ADZUNA_APP_KEY"
-  | "GITHUB_TOKEN" | "HUNTER_API_KEY" | "TAVILY_API_KEY";
+  | "GITHUB_TOKEN" | "HUNTER_API_KEY" | "TAVILY_API_KEY" | "SERPAPI_KEY";
 export type Account = {
   email: string; profile: Profile; secrets: Record<SecretName, boolean>; test_ok: boolean; onboarded: boolean;
 };
@@ -22,7 +22,7 @@ export type CandidateProfile = {
 };
 export type AppState = {
   resume_name: string; profile: CandidateProfile | null; profile_note: string; status: Record<string, string>;
-  fetch_secs: number; jobs: number; short: number; drafts: number; hidden: number;
+  fetch_secs: number; jobs: number; short: number; drafts: number; hidden: number; referrals: number;
   filters: Partial<SearchReq>; tasks: Task[];
   sent_today: number; cap_today: number; applied_today: number; applied: number; sent: number; account: Account;
 };
@@ -35,7 +35,7 @@ export type Draft = {
   id: string; kind: "email" | "referral"; job: { key: string; title: string; company: string; location: string; url: string; source: string; score: number };
   to?: string; to_source?: string; subject?: string; body?: string; issues?: string[]; error?: string;
   evidence?: [string, string][]; model?: string; approve: boolean; queued?: boolean; created?: string;
-  links?: Record<string, string>;
+  links?: Record<string, string>; guessed?: boolean;
 };
 export type SearchReq = { roles: string[]; locations: string[]; modes: string[]; keywords: string; hide_locked: boolean };
 export type SentRow = {
@@ -48,6 +48,22 @@ export type Hidden = {
   filtered: { title: string; company: string; location: string; url: string; reason: string }[];
   filtered_total: number; summary: string;
 };
+
+export type XLink = { group?: string; id?: string; label: string; url: string; q?: string };
+export type Quota = { tavily: { left: number | null; limit: number | null } | null;
+  serpapi: { left: number | null; limit: number | null } | null; auto: boolean; used_this_month: Record<string, number> };
+export type Person = { id: string; name: string; title: string; company: string; location: string; platform: string;
+  url: string; links: Record<string, string>; snippet: string; source: string; group?: string; tags?: string[];
+  score?: number; country?: string; sources?: string[] };
+export type PeopleData = { people: Person[]; referrers: Person[]; notes: string[];
+  job: { key: string; title: string; company: string; url: string };
+  plan: { college: string; country: string; role: string; skills: string[]; city: string };
+  people_links: XLink[]; referrer_links: XLink[] };
+export type Guess = { domain: string; mx: boolean; guesses: string[]; note: string };
+export type NoteDraft = { note?: string; followup?: string; message?: string; kind?: string; issues?: string[]; error?: string; model?: string };
+export type RefItem = { id: string; name: string; title: string; company: string; job: string; job_url: string;
+  platform: string; profile: string; country: string; contacted: string; follow_up: string;
+  status: "Requested" | "Accepted" | "Referred" | "No reply" };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -122,12 +138,27 @@ export const api = {
   deleteDraft: (id: string) => req("DELETE", `/api/drafts/${enc(id)}`),
   regenerate: (id: string) => req<{ task: string }>("POST", `/api/drafts/${enc(id)}/regenerate`),
 
-  send: (ids: string[] = []) => req<{ queued: number; skipped: string[]; task: string }>("POST", "/api/send", { ids }),
+  send: (ids: string[] = [], confirm_guessed = false) => req<{ queued: number; skipped: string[]; task: string }>("POST", "/api/send", { ids, confirm_guessed }),
   stopSend: () => req("POST", "/api/send/stop"),
   sendlog: () => req<{ log: string; errors: string[] }>("GET", "/api/sendlog"),
   sync: () => req<{ task: string }>("POST", "/api/sync"),
   history: () => req<{ sent: SentRow[]; applied: AppliedRow[] }>("GET", "/api/history"),
 
+  xrayQuota: () => req<Quota>("GET", "/api/xray/quota"),
+  xrayJobLinks: (q: SearchReq) => req<XLink[]>("GET",
+    `/api/xray/jobs/links?roles=${enc(q.roles.join(","))}&locations=${enc(q.locations.join(","))}&keywords=${enc(q.keywords)}`),
+  xrayJobs: (q: SearchReq) => req<{ task: string }>("POST", "/api/xray/jobs", q),
+  people: (key: string) => req<PeopleData>("GET", `/api/xray/people/${enc(key)}`),
+  findPeople: (key: string) => req<{ task: string }>("POST", `/api/xray/people/${enc(key)}`),
+  findReferrers: (key: string) => req<{ task: string }>("POST", `/api/xray/referrers/${enc(key)}`),
+  linkedinNote: (key: string, person_id: string) => req<NoteDraft>("POST", "/api/xray/note", { key, person_id }),
+  referralDraft: (key: string, person_id: string) => req<NoteDraft>("POST", "/api/xray/referral-draft", { key, person_id }),
+  guessEmail: (key: string, person_id: string) => req<Guess>("POST", "/api/xray/guess", { key, person_id }),
+  draftGuess: (key: string, person_id: string, email: string) => req<{ task: string }>("POST", "/api/xray/guess/draft", { key, person_id, email }),
+  referrals: () => req<RefItem[]>("GET", "/api/referrals"),
+  addReferral: (key: string, person_id: string, platform = "") => req<RefItem>("POST", "/api/referrals", { key, person_id, platform }),
+  setReferral: (id: string, status: RefItem["status"]) => req<RefItem>("PUT", `/api/referrals/${enc(id)}`, { status }),
+  deleteReferral: (id: string) => req("DELETE", `/api/referrals/${enc(id)}`),
   autofill: (key: string) => req<{ task: string }>("POST", `/api/autofill/${enc(key)}`),
 };
 

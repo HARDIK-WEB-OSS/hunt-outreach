@@ -19,12 +19,14 @@ export const KEY_INFO: Record<SecretName, { label: string; what: string; require
     what: "Finds a company's website and published email from its GitHub organisation. No scopes needed." },
   HUNTER_API_KEY: { label: "Hunter API key",
     what: "Adds hiring addresses Hunter has seen published on the web, with the page. Guessed addresses are ignored." },
+  SERPAPI_KEY: { label: "SerpApi key",
+    what: "Backup engine for X-ray search (real Google results) when Tavily is missing or out of credits." },
   TAVILY_API_KEY: { label: "Tavily API key",
-    what: "Searches the company's own site for a published hiring email. The Test button uses 1 credit." },
+    what: "Runs X-ray search in Auto mode, and searches company sites for published hiring emails. Test uses 1 credit." },
 };
 
 export const OPTIONAL_KEYS: SecretName[] = ["GEMINI_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY", "GITHUB_TOKEN",
-  "HUNTER_API_KEY", "TAVILY_API_KEY"];
+  "HUNTER_API_KEY", "TAVILY_API_KEY", "SERPAPI_KEY"];
 
 export function SecretRow({ name, account, link, onChange, hideLabel }: {
   name: SecretName; account: Account; link: string; onChange: (a: Account) => void; hideLabel?: boolean;

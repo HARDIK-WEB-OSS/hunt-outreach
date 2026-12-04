@@ -6,6 +6,8 @@ import {
   MapPin,
   MousePointer2,
   UserRoundSearch,
+  Users,
+  Handshake,
   WandSparkles,
 } from "lucide-react";
 
@@ -31,7 +33,7 @@ export function ago(day: string) {
   return `${Math.floor(days / 365)}y ago`;
 }
 
-export type CardAction = "shortlist" | "contact" | "draft" | "apply" | "applied" | "hide";
+export type CardAction = "shortlist" | "contact" | "draft" | "apply" | "applied" | "hide" | "people" | "referrers";
 
 type Props = {
   job: JobRow;
@@ -42,13 +44,14 @@ type Props = {
 
 export function JobCard({ job, autofill, busy, onAction }: Props) {
   const open = !job.eligibility.startsWith("Locked");
+  const unknownLoc = job.eligibility === "Check post";
   const contact = job.email
     ? { cls: "verified", text: "Email found", title: `${job.email} (from ${job.email_src})` }
     : job.contact_checked
       ? { cls: "none", text: "No email", title: "No published email found" }
       : { cls: "unverified", text: job.big ? "Referral route" : "Not checked", title: job.big ? "Big company: apply + ask for a referral" : "Click Contact to look for a published email" };
   const canFill = autofill && !!job.ats;
-  const tags = [job.big ? "Big company" : "Startup", open ? "Open to me" : "Locked", job.source,
+  const tags = [job.big ? "Big company" : "Startup", unknownLoc ? "Location: check post" : open ? "Open to me" : "Locked", job.source,
     ...(job.drafted ? ["Drafted"] : []), ...(job.applied ? ["Applied"] : [])];
 
   return (
@@ -101,6 +104,12 @@ export function JobCard({ job, autofill, busy, onAction }: Props) {
         <Button type="button" variant="ghost" size="sm" className="hunt-card-action" disabled={busy === "apply"} onClick={() => onAction(job, "apply")}
           title={canFill ? "Fill the application in a browser window. You review and submit." : "Open the apply page"}>
           {canFill ? <WandSparkles /> : <ArrowUpRight />} <span>{canFill ? (busy === "apply" ? "Filling…" : "Auto-fill") : "Open apply page"}</span>
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="hunt-card-action" onClick={() => onAction(job, "people")} title="Recruiters and hiring managers from search results">
+          <Users /> <span>Find people</span>
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="hunt-card-action" onClick={() => onAction(job, "referrers")} title="Employees anywhere who could refer you">
+          <Handshake /> <span>Find referrers</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" className={`hunt-card-action${job.applied ? " is-on" : ""}`} disabled={job.applied} onClick={() => onAction(job, "applied")}>
           <CheckCheck /> <span>{job.applied ? "Applied" : "Mark applied"}</span>

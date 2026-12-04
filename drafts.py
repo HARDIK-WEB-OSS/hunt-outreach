@@ -193,7 +193,7 @@ def queue(items: list[dict]) -> tuple[int, list[str]]:
             jid = _save_job(con, j)
             con.execute("INSERT OR IGNORE INTO contacts(company, name, email, kind, source, verified, added_at) "
                         "VALUES(?,?,?,?,?,?,?)", (j["company"], "", email, "hiring", it["to_source"][:200],
-                                                  "entered" if it["to_source"] == "entered by you" else "published",
+                                                  "guessed" if it.get("guessed") else "entered" if it["to_source"] == "entered by you" else "published",
                                                   db.now()))
             cid = con.execute("SELECT id FROM contacts WHERE email=?", (email,)).fetchone()["id"]
             body = it["body"].strip() + "\n\n" + writer.footer(s)

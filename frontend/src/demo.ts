@@ -1,10 +1,10 @@
-import type { Account, AppState, Draft, JobRow, SearchReq, SecretName, SentRow, Task } from "./api";
+import type { Account, AppState, Draft, JobRow, Person, RefItem, SearchReq, SecretName, SentRow, Task } from "./api";
 
 const LINKS: Record<SecretName, string> = {
   GMAIL_APP_PASSWORD: "https://myaccount.google.com/apppasswords", GROQ_API_KEY: "https://console.groq.com/keys",
   GEMINI_API_KEY: "https://aistudio.google.com/apikey", ADZUNA_APP_ID: "https://developer.adzuna.com/signup",
   ADZUNA_APP_KEY: "https://developer.adzuna.com/signup", GITHUB_TOKEN: "https://github.com/settings/personal-access-tokens/new",
-  HUNTER_API_KEY: "https://hunter.io/api-keys", TAVILY_API_KEY: "https://app.tavily.com/home",
+  HUNTER_API_KEY: "https://hunter.io/api-keys", TAVILY_API_KEY: "https://app.tavily.com/home", SERPAPI_KEY: "https://serpapi.com/manage-api-key",
 };
 const NONE = Object.fromEntries(Object.keys(LINKS).map((k) => [k, false])) as Record<SecretName, boolean>;
 const ALL = { ...NONE, GMAIL_APP_PASSWORD: true, GROQ_API_KEY: true };
@@ -52,6 +52,8 @@ const db = {
   applied: [] as { company: string; title: string; url: string; applied_at: string; replied: number }[],
   tasks: new Map<string, T>(),
   searched: false,
+  people: {} as Record<string, { people: Person[]; referrers: Person[]; notes: string[] }>,
+  referrals: [] as RefItem[],
   status: {} as Record<string, string>,
 };
 
@@ -91,7 +93,7 @@ function state(): AppState {
     short: db.jobs.filter((j) => j.shortlisted).length, drafts: db.drafts.length, hidden: db.hidden.length + FILTERED.length,
     filters: {}, tasks: [...db.tasks.values()].filter((t) => !t.done).map(tick),
     sent_today: db.sent.filter((s) => s.status === "sent").length, cap_today: 8, applied_today: db.applied.length,
-    applied: db.applied.length, sent: db.sent.length, account: db.user!,
+    applied: db.applied.length, sent: db.sent.length, account: db.user!, referrals: db.referrals.length,
   };
 }
 
@@ -249,6 +251,79 @@ export async function demoRequest(method: string, url: string, body?: unknown): 
   if (r === "GET /api/sendlog") return { log: "", errors: [] };
   if (r === "POST /api/sync") return task("sync", 2000, () => { const s = db.sent.find((x) => x.status === "sent" && !x.replied); if (s) s.replied = 1; return { ok: true }; });
   if (r === "GET /api/history") return { sent: db.sent, applied: db.applied };
+  const g = (x: string) => "https://www.google.com/search?q=" + encodeURIComponent(x);
+  if (r === "GET /api/xray/quota") return { tavily: { left: 1000, limit: 1000 }, serpapi: null, auto: true, used_this_month: {} };
+  if (r === "GET /api/xray/jobs/links") {
+    const kw = `"${(qs.get("keywords") || "software engineer").split(",")[0]!.trim()}"${(qs.get("roles") || "").includes("Internship") ? ' "intern"' : ""}`;
+    return [["ats", "ATS / career pages", "site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com"],
+      ["global", "Global job boards", "site:linkedin.com/jobs OR site:indeed.com OR site:glassdoor.com"],
+      ["remote", "Remote job boards", "site:weworkremotely.com OR site:remoteok.com OR site:himalayas.app"],
+      ["india", "India", "site:naukri.com OR site:internshala.com OR site:instahyre.com"]]
+      .map(([group, label, sites]) => ({ group, label, url: g(`(${kw}) (${sites})`) }))
+      .concat([{ group: "all", label: "All of Google", url: g(`${kw} (apply OR careers OR hiring)`) }]);
+  }
+  if (r === "POST /api/xray/jobs") return task("xray", 4000, () => {
+    const extra = [J("Saffron Robotics", "Computer Vision Intern", "Bengaluru, India", "Onsite", 77, false, "India", "", "warehouse robots that pick parcels"),
+      J("Kestrel Pay", "Backend Intern (Python)", "Remote · Worldwide", "Remote", 69, false, "Worldwide", "", "payment reconciliation services")]
+      .map((j) => ({ ...row({ ...j, source: j.company.startsWith("Saffron") ? "x-ray · naukri.com" : "x-ray · jobs.lever.co" }) }))
+      .filter((j) => !db.jobs.some((x) => x.key === j.key));
+    db.jobs = [...db.jobs, ...extra].sort((a, b) => b.score - a.score);
+    return { added: extra.length, status: {} };
+  });
+  const pm = path.match(/^\/api\/xray\/(people|referrers)\/(.+)$/);
+  if (pm) {
+    const key = decodeURIComponent(pm[2]!);
+    const j = byKey(key);
+    if (!j) fail("Job not found");
+    const P = (db.people[key] ??= { people: [], referrers: [], notes: [] });
+    const slug = j!.company.toLowerCase().replace(/\W+/g, "-");
+    const mk = (name: string, title: string, location: string, platform: string, url: string, tags: string[] = [], snippet = ""): Person => ({
+      id: name.toLowerCase().replace(/\W+/g, "") + slug, name, title, company: j!.company, location, platform, url, links: { [platform]: url },
+      snippet: snippet || `${name} · ${title} at ${j!.company} · ${location}`, source: url, tags,
+      score: tags.reduce((n, t) => n + ({ Alumni: 3, "Same role": 2, Diaspora: 2 } as Record<string, number>)[t]! || n + 1, 0),
+      country: location.split(",").pop()!.trim() });
+    if (method === "GET") {
+      const c = j!.company;
+      return { ...P, job: { key, title: j!.title, company: c, url: j!.url },
+        plan: { college: "Sample University", country: "India", role: j!.title.replace(/intern|new grad/gi, "").trim(), skills: ["Python"], city: j!.location.split(",")[0] },
+        people_links: [{ id: "ta", label: "Recruiters / talent acquisition", url: g(`site:linkedin.com/in ("talent acquisition" OR recruiter) "${c}"`) },
+          { id: "hm", label: "Hiring managers / founders", url: g(`site:linkedin.com/in ("engineering manager" OR founder OR CTO) "${c}"`) }],
+        referrer_links: ["Alumni", "Diaspora", "Same role", "Same stack", "Same office", "Public builders"].map((label) => ({ id: label, label, url: g(`"${c}" ${label}`) })) };
+    }
+    if (pm[1] === "people") return task("people", 2500, () => {
+      P.people = [mk("Riya Kapoor", "Talent Acquisition Partner", "Bengaluru, India", "linkedin", `https://www.linkedin.com/in/demo-riya-${slug}`),
+        mk("Daniel Okafor", "Engineering Manager", "London, United Kingdom", "linkedin", `https://www.linkedin.com/in/demo-daniel-${slug}`)];
+      P.notes = ["Demo: sample people (not real profiles)"]; return { found: 2 };
+    });
+    return task("referrers", 3000, () => {
+      P.referrers = [mk("Arjun Mehta", "ML Engineer", "Berlin, Germany", "linkedin", `https://www.linkedin.com/in/demo-arjun-${slug}`, ["Alumni", "Diaspora", "Same role"]),
+        mk("Sara Lindqvist", "Software Engineer", "Stockholm, Sweden", "github", `https://github.com/demo-sara-${slug}`, ["Same stack", "Public builder"], `Open-source PyTorch tools. Engineer at ${j!.company}.`),
+        mk("Kenji Tanaka", "Data Engineer", "Tokyo, Japan", "linkedin", `https://www.linkedin.com/in/demo-kenji-${slug}`, ["Same role"])];
+      P.notes = ["Demo: sample referrers (not real profiles)"]; return { found: 3 };
+    });
+  }
+  const findP = (key: string, pid: string) => { const P = db.people[key]; const p = P && [...P.people, ...P.referrers].find((x) => x.id === pid); if (!p) fail("Person not found"); return p!; };
+  if (r === "POST /api/xray/note") { const p = findP(b.key as string, b.person_id as string);
+    return { note: `Hi ${p.name.split(" ")[0]}, I'm applying for the ${byKey(b.key as string)?.title} role at ${p.company}. I built a Python service that cut report time by 40%. Would you be open to connecting?`, issues: [], model: "demo sample" }; }
+  if (r === "POST /api/xray/referral-draft") { const p = findP(b.key as string, b.person_id as string); const j = byKey(b.key as string)!;
+    if (p.platform === "github") return { kind: "social", message: `Hi ${p.name.split(" ")[0]}, I came across your open-source PyTorch tools. I'm applying for the ${j.title} role at ${j.company} (${j.url}); I ${RESUME_LINE.toLowerCase()}. Would you be open to referring me, or pointing me to the right person?`, issues: [], model: "demo sample" };
+    return { kind: "linkedin", note: `Hi ${p.name.split(" ")[0]}, I'm a ${p.tags?.includes("Alumni") ? "fellow Sample University graduate" : "student"} applying for ${j.title} at ${j.company}. Would you be open to connecting?`,
+      followup: `Thanks for connecting! I'm applying for ${j.title} (${j.url}). My most relevant project: I ${RESUME_LINE.toLowerCase()}. Would you be open to referring me, or pointing me to the right person?`, issues: [], model: "demo sample" }; }
+  if (r === "POST /api/xray/guess") { const p = findP(b.key as string, b.person_id as string); const [f, l] = p.name.toLowerCase().split(" ");
+    const d = p.company.toLowerCase().replace(/\W/g, "") + ".example";
+    return { domain: d, mx: true, guesses: [`${f}.${l}@${d}`, `${f}@${d}`, `${f![0]}${l}@${d}`], note: "UNVERIFIED guesses from common name patterns (demo)." }; }
+  if (r === "POST /api/xray/guess/draft") return task("drafts", 1500, () => ({ drafted: 0, failed: 0 }));
+  if (r === "GET /api/referrals") return db.referrals;
+  if (r === "POST /api/referrals") { const p = findP(b.key as string, b.person_id as string); const j = byKey(b.key as string)!;
+    const d = new Date(); const fu = new Date(d.getTime() + 5 * 86400000);
+    const item: RefItem = { id: `${p.id}:${j.key}`, name: p.name, title: p.title, company: j.company, job: j.title, job_url: j.url,
+      platform: (b.platform as string) || p.platform, profile: p.url, country: p.country ?? "", contacted: d.toISOString().slice(0, 10),
+      follow_up: fu.toISOString().slice(0, 10), status: "Requested" };
+    db.referrals = [item, ...db.referrals.filter((x) => x.id !== item.id)]; return item; }
+  const rm = path.match(/^\/api\/referrals\/(.+)$/);
+  if (rm) { const id = decodeURIComponent(rm[1]!);
+    if (method === "DELETE") { db.referrals = db.referrals.filter((x) => x.id !== id); return { ok: true }; }
+    const it = db.referrals.find((x) => x.id === id); if (!it) fail("Not found"); it!.status = b.status as RefItem["status"]; return it; }
   if (r.startsWith("POST /api/autofill")) fail("Auto-fill runs only in the local app");
   fail(`Demo: ${r} isn't available`);
   return null;
