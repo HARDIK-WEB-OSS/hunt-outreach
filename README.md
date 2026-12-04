@@ -1,151 +1,161 @@
-# 🎯 Hunt: job search + honest outreach
+# 🎯 Hunt
 
-> Finds openings from free public sources, ranks them against your resume, hides roles you can't apply for, drafts a short email or referral message for each one using only facts from the job post and your resume, fills application forms for you to review, and sends **only what you approve**, from your own Gmail.
+**Find jobs → rank them against your resume → draft honest outreach → send only what you approve.**
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![React](https://img.shields.io/badge/UI-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
+![React](https://img.shields.io/badge/UI-React%20%2B%20TS-61DAFB?logo=react&logoColor=black)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
-![Docker](https://img.shields.io/badge/hosting-Docker-2496ED?logo=docker&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
 ![Cost](https://img.shields.io/badge/cost-%240-2ea44f)
 
 ---
 
-## ✨ How it works
+## ✨ What it does
 
 ```mermaid
 flowchart LR
-    S[🔐 Sign up] --> W[🧭 Setup wizard<br/>Gmail · resume · keys · test email]
-    W --> B[🔎 Find jobs<br/>all free sources]
-    B --> C[🧹 Filter<br/>role · location · mode · eligibility]
-    C --> D[📊 Rank vs resume]
-    D --> E{🏢 Company}
-    E -- startup --> F[✉️ Published contact<br/>+ cold email]
-    E -- big --> G[🔗 Apply + LinkedIn recruiters<br/>+ referral message]
-    D --> A[🪄 Auto-fill apply<br/>you click Submit]
-    F --> H[🛡️ Fact checks]
-    H --> I[👀 You approve]
-    I --> J[📤 Background sender<br/>warmup · cap · delays]
+    R[🧾 Resume] --> F[🔎 Find jobs<br/>free sources]
+    F --> M[📊 Rank + hide<br/>ineligible roles]
+    M --> S{🏢 Company}
+    S -- startup --> E[✉️ Cold email<br/>to a published address]
+    S -- big --> L[🔗 Referral message<br/>+ LinkedIn recruiters]
+    M --> A[🪄 Auto-fill application<br/>you click Submit]
+    E --> Y[👀 You approve]
+    Y --> G[📤 Sent from your Gmail<br/>daily cap + delays]
 ```
 
-## 🚀 Run it on your computer (5 steps)
+## 🚀 Setup (5 minutes)
 
-1. Install **Python 3.11+** ([python.org](https://www.python.org/downloads/); on Windows tick *Add python.exe to PATH*).
-2. Download or clone this folder.
-3. Start it:
-   - **Windows:** double-click `run.bat`
-   - **macOS / Linux:** `./run.sh`
+**You need:** [Python 3.11+](https://www.python.org/downloads/) · a Gmail account with 2-Step Verification · a free [Groq key](https://console.groq.com/keys)
 
-   The first run creates `.venv`, installs the packages and the Playwright browser, and writes a random `APP_SECRET` into `.env`. Then it opens **http://127.0.0.1:8000**.
-4. **Create an account** and follow the setup wizard:
-   - your name and Gmail address;
-   - a Gmail App Password ([how to get one](https://myaccount.google.com/apppasswords); needs 2-Step Verification);
-   - your resume (PDF, DOCX, TXT or pasted text);
-   - a Groq key, plus any optional keys;
-   - **Send test email to myself**. Sending stays locked until this test passes.
-5. Pick filters, click **Find jobs**, then use each job card: Shortlist · Contact · Draft · Auto-fill · Mark applied · Hide.
+**1. Get the code**
 
-Next time, run `run.bat` or `./run.sh` again; it skips what's already installed. The UI ships pre-built in `frontend/dist`, so Node.js is only needed if you change the UI (`cd frontend && npm install && npm run build`).
-
-## ☁️ Host it for remote use (Docker)
-
+```powershell
+# PowerShell (Windows)
+git clone https://github.com/<you>/<repo>.git
+cd <repo>
+```
 ```bash
-cp .env.example .env
-python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste the result as APP_SECRET in .env
-docker compose up -d --build                                   # serves on port 8000
+# bash (macOS / Linux)
+git clone https://github.com/<you>/<repo>.git
+cd <repo>
 ```
 
-- Put HTTPS in front of it (Caddy, nginx or a cloud load balancer). Session cookies are HTTPS-only in hosted mode.
-- Create your account, then set `ALLOW_SIGNUP=false` in `.env` and run `docker compose up -d` to close sign-ups.
-- All data lives in the `hunt-data` volume (`/data`): accounts, each user's folder, and the encrypted keys.
-- In hosted mode **Auto-fill apply is hidden**, because it needs a browser on the user's own machine. Job cards show **Open apply page** instead.
-- Back up the volume **and** `APP_SECRET`. Without the secret, saved keys can't be decrypted and users must re-enter them.
+**2. Start it.** The first run installs everything, so it takes a few minutes.
 
-## 🔑 What each key does
+```powershell
+# PowerShell
+.\run.bat
+```
+```bash
+# bash
+chmod +x run.sh && ./run.sh
+```
 
-Every key belongs to one user. You enter it in the app, it is encrypted with Fernet using `APP_SECRET`, and afterwards the app only shows `••••` with **Replace**, **Test** and **Delete**.
+**3. Open** http://127.0.0.1:8000 (it opens automatically) and **create an account**.
 
-| Key | Needed | What it does | Get it |
+**4. Follow the setup wizard:**
+
+```mermaid
+flowchart LR
+    A[👤 Name + Gmail] --> B[🔑 Gmail App Password]
+    B --> C[🧾 Upload resume]
+    C --> D[⚡ Groq key<br/>+ optional keys]
+    D --> E[📧 Send test email<br/>unlocks sending]
+```
+
+**5. Click Find jobs.** Then use the buttons on each job card.
+
+> To stop the app, press `Ctrl+C` or close the window. To start it again, run step 2 again.
+
+## 🖱️ Using it
+
+| Tab | What you do there |
+|---|---|
+| **Jobs** | Shortlist · find a contact · draft · auto-fill or open the apply page · mark applied · hide |
+| **Drafts** | Edit, check the quoted sources, approve, send |
+| **Applied / Sent** | History, check replies, export CSV |
+| **Hidden** | Jobs you hid, plus jobs you aren't eligible for, with the reason |
+| **Settings** | Profile, keys (Replace / Test / Delete), test email, delete account |
+
+Searching, drafting and sending keep running if you close the tab.
+
+## 🔑 API keys
+
+Each user adds **their own** keys in the app. They are stored encrypted and shown only as `••••`.
+
+| Key | Needed | Adds | Get it |
 |---|:-:|---|---|
-| Gmail App Password | ✅ | Sends your approved emails from your Gmail; checks replies and bounces | [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) |
-| Groq | ✅ | Reads your resume (degree, grad year, skills), writes every draft, answers form questions in Auto-fill | [console.groq.com/keys](https://console.groq.com/keys) |
-| Gemini | – | Second model when Groq is rate-limited; each draft shows which model wrote it | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
-| Adzuna (App ID + Key) | – | Adds Adzuna job listings (India, US, UK) | [developer.adzuna.com](https://developer.adzuna.com/signup) |
-| GitHub token | – | Finds a company's website and its published org email via GitHub | [github.com/settings/tokens](https://github.com/settings/personal-access-tokens/new) |
-| Hunter | – | Adds hiring addresses Hunter has seen published on the web, with the source page (guessed addresses ignored) | [hunter.io/api-keys](https://hunter.io/api-keys) |
-| Tavily | – | Searches the company's own domain for a published hiring email | [app.tavily.com](https://app.tavily.com/home) |
+| Gmail App Password | ✅ | Sending + reply tracking | [link](https://myaccount.google.com/apppasswords) |
+| Groq | ✅ | Reads your resume, writes drafts | [link](https://console.groq.com/keys) |
+| Gemini | – | Backup model for drafts | [link](https://aistudio.google.com/apikey) |
+| Adzuna | – | More job listings | [link](https://developer.adzuna.com/signup) |
+| GitHub | – | Company website and email | [link](https://github.com/settings/personal-access-tokens/new) |
+| Hunter | – | Published hiring emails | [link](https://hunter.io/api-keys) |
+| Tavily | – | Searches company sites for emails | [link](https://app.tavily.com/home) |
 
-## 🖥️ The app
+## ☁️ Host it (Docker)
 
-| Screen | What you can do |
-|---|---|
-| **Sidebar** | Upload or paste your resume. Choose **Role**, **Location** and **Mode** (the same multi-select for all three), add keywords, toggle *Hide US/EU-only roles*, then click **Find jobs** (live progress). Quick links search LinkedIn, Naukri, Internshala, Indeed, Wellfound and YC with your filters |
-| **Jobs** | Job cards ranked by match. Search, sort and filter by view (Shortlisted, Startups, Big companies, Has email, Not applied, Open to me). Card actions: Shortlist · Contact (find a published email) · Draft / Referral · Auto-fill or Open apply page · Mark applied · Hide. Shortlisted jobs also get bulk Find contacts, Draft (25 at a time) and Mark all applied |
-| **Drafts** | Edit To, Subject and Message. Check the quoted job-post and resume lines, issues and sources. Delete · Regenerate · Approve · Send, or **Send all approved**. Referral drafts come with LinkedIn recruiter links and Copy message. **Stop sending** at any time |
-| **Applied / Sent** | History with statuses (Sent, Replied, Bounced, Queued, Failed), **Check replies** (reads your Gmail inbox) and Export CSV |
-| **Hidden** | Jobs you hid (Unhide), and the jobs your eligibility filters removed, each with its reason |
-| **Settings** | Profile, Gmail App Password, API keys (Replace / Test / Delete), Send test email, **Delete my account and all data** |
+```powershell
+# PowerShell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste the output as APP_SECRET= in .env
+docker compose up -d --build
+```
+```bash
+# bash
+cp .env.example .env
+echo "APP_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> .env
+docker compose up -d --build
+```
 
-**Background work:** finding jobs, drafting and sending run in a per-user worker inside the server, so closing the browser tab doesn't stop them. Reopen the tab and the progress bars pick up where they are.
+Open `http://<server>:8000` and put HTTPS in front of it. After creating your account, set `ALLOW_SIGNUP=false` in `.env` to close sign-ups. In hosted mode, Auto-fill is replaced by **Open apply page**.
 
-**Auto-fill apply** (local mode; Greenhouse, Lever, Ashby, Workable):
-- opens the form in a visible browser;
-- fills your name, email, phone, LinkedIn, GitHub, college and graduation year;
-- uploads your resume;
-- answers free-text questions with Groq, using only your resume and the job post. Answers containing numbers that appear in neither are dropped, and questions the resume can't answer are left empty;
-- never fills salary, visa, demographic, consent or similar questions;
-- **never clicks Submit.** You check the form and submit it yourself.
+## 🛡️ Safety rules
 
-## 🛡️ Guardrails
+```mermaid
+flowchart TD
+    D[Draft] --> Q{Quotes match the job post<br/>and your resume?}
+    Q -- no --> X[⚠️ Flagged for you]
+    Q -- yes --> P{Email address<br/>published somewhere?}
+    P -- no --> N[🚫 Not sent: apply by link]
+    P -- yes --> AP{You approved?}
+    AP -- yes --> T{Test email passed?}
+    T -- yes --> SEND[📤 Send within the daily cap]
+```
 
-| Rule | How it's enforced |
-|---|---|
-| Never invent facts | Drafts must quote the job post and your resume. Quotes are fuzzy-matched against the sources, numbers must come from the quoted line, and names must appear in the sources. Groq errors are shown; there is never a template fallback |
-| Only published emails | Addresses come from the job post, the company's own site, its GitHub org, a Tavily search of its own domain, or Hunter's *published* addresses, each with its source. Guessed addresses are never used. Accommodation, privacy, legal and anti-fraud addresses are blocked |
-| Nothing sends by itself | Only approved drafts are sent, and only after you click Send. Sending is locked until a test email to yourself succeeds |
-| Deliverability | Per-user warmup (8/day, +3 a day, max 25), random 90–300 s gaps, stops if Gmail rejects, unsubscribe line, nobody emailed twice |
-| No scraping logins | LinkedIn, Indeed, Naukri, Internshala, Wellfound and Glassdoor are deep links only. Auto-fill never submits |
-| Accounts | bcrypt password hashes, server-side sessions (HttpOnly, SameSite=Strict cookies), login throttling, CSRF header check |
-| Secrets | Fernet-encrypted with `APP_SECRET`; never logged, never sent to the browser after saving |
-| Separation | Each user has their own folder and database: resume, jobs, drafts, contacts, sent log, daily cap and warmup |
+- No invented facts, no guessed email addresses, no auto-submitted applications.
+- LinkedIn, Indeed, Naukri and similar sites are links only; they are never scraped.
+- Passwords are hashed with bcrypt. Keys are encrypted with `APP_SECRET`. Each user's data is kept separate.
 
-## ⚙️ Configuration (server only)
-
-All server settings are environment variables. They are documented in [`.env.example`](.env.example).
+## ⚙️ Server settings (`.env`)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APP_SECRET` | – (required) | Master key that encrypts users' saved keys |
-| `APP_MODE` | `local` | `local` (browser opens, Auto-fill on) or `hosted` |
-| `HOST` / `PORT` | `127.0.0.1` / `8000` | `0.0.0.0` in hosted mode |
-| `DATA_DIR` | `./data` | Accounts and per-user data |
+| `APP_SECRET` | created by `run.bat` / `run.sh` | Encrypts saved keys. **Keep it.** If it changes, users must re-enter their keys |
+| `APP_MODE` | `local` | `hosted` for servers |
+| `PORT` | `8000` | Port to listen on |
 | `ALLOW_SIGNUP` | `true` | `false` closes registration |
-| `COOKIE_SECURE` | `true` when hosted | HTTPS-only session cookie |
 
-`settings.yaml` holds app-wide defaults only: sending limits, model names and filter word lists. It contains no personal data.
+## 🧑‍💻 Changing the UI
 
-## 🗂️ Project layout
-
+```powershell
+# PowerShell
+cd frontend; npm install; npm run build; cd ..
 ```
-.
-├── server.py          # FastAPI: auth, per-user API, serves the UI
-├── accounts.py        # bcrypt, sessions, Fernet-encrypted keys
-├── worker.py          # per-user background lanes (work, send)
-├── userctx.py         # which user a request or task runs as
-├── autofill.py        # Playwright form filling (never submits)
-├── keytests.py        # "Test" buttons for keys
-├── jobs.py            # sources, filters, scoring, deep links
-├── candidate.py       # resume reading + eligibility
-├── finder.py          # published-contact discovery, LinkedIn links
-├── drafts.py          # drafting + fact checks + queueing
-├── groqllm.py         # Groq (+ optional Gemini)
-├── hunt/              # mailer (cap, warmup, delays), inbox sync, DB, older CLI pipeline
-├── frontend/          # React + TypeScript UI (Vite); dist/ is pre-built
-├── run.bat · run.sh   # one-command local start
-└── Dockerfile · docker-compose.yml
+```bash
+# bash
+cd frontend && npm install && npm run build && cd ..
 ```
 
-## ⚠️ Honest limits
+Needs [Node 20+](https://nodejs.org). The built UI in `frontend/dist` is committed, so regular users never need Node.
 
-- Free feeds rarely publish hiring emails, so many cards end in **apply via link**. **Contact** searches further using the company's site and your optional keys.
-- A full **Find jobs** run takes a few minutes. Himalayas allows 60 requests a minute, and every page of every source is fetched.
-- Auto-fill handles standard fields. Dropdowns, checkboxes and custom widgets are left for you.
+## 🗂️ Layout
+
+```
+server.py      API + serves the UI        frontend/   React UI (dist/ = built)
+accounts.py    logins + encrypted keys    jobs.py     job sources, filters, ranking
+worker.py      background tasks           drafts.py   drafting + fact checks
+autofill.py    fills forms (no submit)    finder.py   published contacts
+hunt/          mailer, inbox sync, DB     run.bat · run.sh · Dockerfile
+```
