@@ -140,7 +140,6 @@ All server settings are environment variables. They are documented in [`.env.exa
 ├── groqllm.py         # Groq (+ optional Gemini)
 ├── hunt/              # mailer (cap, warmup, delays), inbox sync, DB, older CLI pipeline
 ├── frontend/          # React + TypeScript UI (Vite); dist/ is pre-built
-├── legacy/web/        # previous UI, kept for reference
 ├── run.bat · run.sh   # one-command local start
 └── Dockerfile · docker-compose.yml
 ```

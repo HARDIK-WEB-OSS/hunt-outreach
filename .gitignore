@@ -13,6 +13,4 @@ __pycache__/
 
 # frontend: dist is committed so users can run with Python only
 frontend/node_modules/
-legacy/web/node_modules/
-legacy/web/dist/
 hunt-dashboard-source/**/node_modules/
