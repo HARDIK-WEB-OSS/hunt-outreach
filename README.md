@@ -32,13 +32,13 @@ flowchart LR
 
 ```powershell
 # PowerShell (Windows)
-git clone https://github.com/<you>/<repo>.git
-cd <repo>
+git clone https://github.com/HARDIK-WEB-OSS/outreach.git
+cd outreach
 ```
 ```bash
 # bash (macOS / Linux)
-git clone https://github.com/<you>/<repo>.git
-cd <repo>
+git clone https://github.com/HARDIK-WEB-OSS/outreach.git
+cd outreach
 ```
 
 **2. Start it.** The first run installs everything, so it takes a few minutes.
