@@ -1,6 +1,3 @@
-/* Additions for screens the Lovable design didn't include: sign-in, setup wizard, settings, multi-select filters,
-   the background-task strip and small states. Same tokens and type scale as styles.css. */
-
 .hx-center { display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px 16px; background: var(--background); color: var(--foreground); }
 .hx-card { width: 100%; border: 1px solid var(--line-subtle); border-radius: 12px; background: var(--card); box-shadow: 0 18px 40px oklch(0.04 0.01 258 / 30%); }
 .hx-auth { max-width: 380px; padding: 28px; display: flex; flex-direction: column; gap: 12px; }
@@ -61,7 +58,6 @@
 .hx-danger { border-color: oklch(0.71 0.17 26 / 35%); }
 .hx-danger-btn { align-self: flex-start; color: var(--danger); border-color: oklch(0.71 0.17 26 / 45%); }
 
-/* multi-select filters (Role, Location, Mode) */
 .hx-multi { position: relative; }
 .hx-multi__button { border: 0; background: transparent; font: inherit; font-size: 10px; cursor: pointer; padding: 0; }
 .hx-multi__summary { overflow: hidden; max-width: 130px; text-overflow: ellipsis; white-space: nowrap; }
@@ -76,7 +72,6 @@
 .hx-paste { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .hx-paste textarea { font-size: 11px; background: var(--surface-raised); }
 
-/* background tasks */
 .hx-tasks { display: flex; flex-direction: column; gap: 6px; max-width: 1320px; margin: 14px auto 0; }
 .hx-task { display: grid; grid-template-columns: 110px 160px minmax(0, 1fr); align-items: center; gap: 10px; padding: 7px 11px; border: 1px solid var(--line-subtle); border-radius: 7px; background: var(--card); font-size: 10px; }
 .hx-task__label { color: var(--foreground); font-weight: 560; }
@@ -84,7 +79,6 @@
 .hx-task__bar span { display: block; height: 100%; background: var(--primary); transition: width .4s ease; }
 .hx-task__msg { overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
 
-/* jobs */
 .hx-views { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .hx-chip { height: 27px; padding: 0 10px; border: 1px solid var(--line-subtle); border-radius: 999px; background: transparent; color: var(--text-soft); font-size: 10px; cursor: pointer; }
 .hx-chip:hover { border-color: var(--text-dim); }
@@ -104,7 +98,6 @@
 .hunt-score-ring > span { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 50%; background: var(--card); font-size: 10px; font-weight: 650; }
 .hunt-match { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 
-/* drafts + history */
 .hx-issues { margin: 10px 0 0; padding: 8px 12px 8px 26px; border: 1px solid oklch(0.79 0.14 83 / 30%); border-radius: 7px; background: oklch(0.79 0.14 83 / 7%); color: var(--warning); font-size: 10px; line-height: 1.6; }
 .hx-evidence { display: flex; flex-direction: column; gap: 5px; padding: 10px 0 0; }
 .hx-evidence p { margin: 0; color: var(--text-soft); font-size: 10px; line-height: 1.5; }
@@ -125,9 +118,18 @@
   .hx-wizard { padding: 18px 16px; }
 }
 
-/* password reset + demo */
 .hx-link--right { align-self: flex-end; margin-top: -4px; }
 .hx-self-start { align-self: flex-start; }
 .hx-demo { position: relative; z-index: 40; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; min-height: 34px; padding: 6px 16px; background: oklch(0.79 0.16 153 / 14%); border-bottom: 1px solid oklch(0.79 0.16 153 / 30%); color: var(--foreground); font-size: 11px; text-align: center; }
 .hx-demo a { display: inline-flex; align-items: center; gap: 3px; color: var(--primary); font-weight: 600; text-decoration: none; }
 .hx-demo + .hx-center, .hx-demo + .hunt-app { min-height: calc(100vh - 34px); }
+.hunt-draft-avatar--coral { background: oklch(0.31 0.07 26); color: oklch(0.84 0.1 26); }
+.hunt-draft-avatar--teal { background: oklch(0.3 0.06 195); color: oklch(0.83 0.1 195); }
+.hx-corner-toggle { position: fixed; top: 12px; right: 12px; z-index: 50; }
+.hx-demo ~ .hx-corner-toggle { top: 44px; }
+
+.hx-pwrules { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.hx-pwrules li { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 10px; }
+.hx-pwrules li svg { flex: 0 0 auto; color: var(--danger); }
+.hx-pwrules li.is-ok { color: var(--text-soft); }
+.hx-pwrules li.is-ok svg { color: var(--success); }

@@ -1,4 +1,3 @@
-"""Job-hunt outreach. Run `python hunt.py -h` for commands; see README.md for setup."""
 import argparse
 import sys
 
@@ -28,7 +27,6 @@ def main():
     sub.add_parser("daily", help="sync -> discover -> match -> contacts -> draft -> followups")
     o = sub.add_parser("optout", help="never email these addresses")
     o.add_argument("emails", nargs="+")
-    # Claude Code mode (no API key): the AI steps are done by Claude Code via files in data/handoff/
     sub.add_parser("resume-text", help="print the text of resume.pdf (Claude Code builds the profile from it)")
     ip = sub.add_parser("import-profile", help="save a profile JSON written by Claude Code")
     ip.add_argument("json")

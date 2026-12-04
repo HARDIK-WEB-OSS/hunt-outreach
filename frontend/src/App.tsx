@@ -6,6 +6,7 @@ import { DEMO, GITHUB_URL, api, errText, type Account, type Me } from "@/api";
 import { AuthScreen, ResetScreen } from "@/components/hunt/auth";
 import { HuntDashboard } from "@/components/hunt/hunt-dashboard";
 import { Wizard } from "@/components/hunt/wizard";
+import { ThemeToggle } from "@/components/hunt/theme-toggle";
 
 function DemoBanner() {
   return (
@@ -32,10 +33,11 @@ function Screen() {
 
   if (error) return <div className="hx-center"><p className="hx-result is-bad">Can't reach the server: {error}</p></div>;
   if (!me) return <div className="hx-center"><p className="hx-help">Loading…</p></div>;
-  if (resetToken && !me.user) return <ResetScreen token={resetToken} onDone={setAccount} />;
-  if (!me.user) return <AuthScreen canSignup={me.signup} onDone={setAccount} />;
+  const corner = <ThemeToggle className="hx-corner-toggle" />;
+  if (resetToken && !me.user) return <>{corner}<ResetScreen token={resetToken} onDone={setAccount} /></>;
+  if (!me.user) return <>{corner}<AuthScreen canSignup={me.signup} onDone={setAccount} /></>;
   if (!me.user.onboarded) {
-    return <Wizard me={me} account={me.user} setAccount={setAccount} onFinish={load} onLogout={logout} />;
+    return <>{corner}<Wizard me={me} account={me.user} setAccount={setAccount} onFinish={load} onLogout={logout} /></>;
   }
   return <HuntDashboard me={me} account={me.user} setAccount={setAccount} onLogout={logout} />;
 }

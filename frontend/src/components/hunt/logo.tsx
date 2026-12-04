@@ -1,4 +1,3 @@
-/** Hunt mark: a laptop with a magnifying glass (job search on screen). Original artwork, also used as favicon.svg. */
 export function Logo({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="4 10 56 46" fill="none" aria-hidden="true">

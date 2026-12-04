@@ -4,6 +4,7 @@ import { api, errText, type Account } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/hunt/logo";
+import { PasswordChecklist, passwordOk } from "@/components/hunt/password-rules";
 
 type Mode = "login" | "signup" | "forgot";
 
@@ -54,11 +55,11 @@ export function AuthScreen({ canSignup, onDone }: { canSignup: boolean; onDone: 
               value={password} onChange={(e) => setPassword(e.target.value)} className="hx-input" />
           </label>
         ) : null}
-        {mode === "signup" ? <p className="hx-help">At least 8 characters.</p> : null}
+        {mode === "signup" ? <PasswordChecklist password={password} email={email} /> : null}
         {mode === "login" ? <button type="button" className="hx-link hx-link--right" onClick={() => go("forgot")}>Forgot password?</button> : null}
         {error ? <p className="hx-result is-bad">{error}</p> : null}
         {info ? <p className="hx-note">{info}</p> : null}
-        <Button type="submit" className="hunt-primary-button hx-wide" disabled={busy || (mode === "forgot" && !!info)}>
+        <Button type="submit" className="hunt-primary-button hx-wide" disabled={busy || (mode === "forgot" && !!info) || (mode === "signup" && !passwordOk(password, email))}>
           {busy ? "Please wait…" : mode === "login" ? "Sign in" : mode === "signup" ? "Create account" : "Send reset link"}
         </Button>
         {mode === "forgot" ? (
@@ -73,7 +74,6 @@ export function AuthScreen({ canSignup, onDone }: { canSignup: boolean; onDone: 
   );
 }
 
-/** Opened from the emailed link: /reset?token=... */
 export function ResetScreen({ token, onDone }: { token: string; onDone: (a: Account) => void }) {
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -104,8 +104,9 @@ export function ResetScreen({ token, onDone }: { token: string; onDone: (a: Acco
         <label className="hx-field"><span>Repeat it</span>
           <Input type="password" autoComplete="new-password" required minLength={8} value={pw2} onChange={(e) => setPw2(e.target.value)} className="hx-input" />
         </label>
+        <PasswordChecklist password={pw} confirm={pw2} />
         {error ? <p className="hx-result is-bad">{error}</p> : null}
-        <Button type="submit" className="hunt-primary-button hx-wide" disabled={busy}>{busy ? "Saving…" : "Save new password"}</Button>
+        <Button type="submit" className="hunt-primary-button hx-wide" disabled={busy || !passwordOk(pw) || pw !== pw2}>{busy ? "Saving…" : "Save new password"}</Button>
         <a className="hx-link" href="/">Back to sign in</a>
       </form>
     </div>

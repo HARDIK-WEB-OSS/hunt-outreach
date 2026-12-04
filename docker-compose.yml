@@ -1,8 +1,3 @@
-# Hosted mode. Put HTTPS in front (Caddy, nginx, a cloud load balancer); session cookies are HTTPS-only by default.
-#   1. cp .env.example .env   and set APP_SECRET (python -c "import secrets; print(secrets.token_urlsafe(48))")
-#   2. docker compose up -d --build
-#   3. open http://<server>:8765 (or your HTTPS domain), create the first account
-#   4. optional: set ALLOW_SIGNUP=false in .env and `docker compose up -d` to close sign-ups
 services:
   hunt:
     build: .

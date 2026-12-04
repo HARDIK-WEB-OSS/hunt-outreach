@@ -1,4 +1,3 @@
-"""Keep Windows awake while long work runs."""
 import ctypes
 import sys
 from contextlib import contextmanager

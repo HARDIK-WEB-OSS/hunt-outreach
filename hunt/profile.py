@@ -1,4 +1,3 @@
-"""Turn resume.pdf (+ notes in settings.yaml) into data/profile.json, which every later step reads."""
 import json
 from typing import List
 
@@ -16,7 +15,7 @@ class Project(BaseModel):
     one_liner: str
     metrics: List[str]
     tech: List[str]
-    tags: List[str]  # domains it proves, e.g. nlp, rag, agents, eval, cv, mlops, legal, devtools
+    tags: List[str]
     url: str
 
 
@@ -29,8 +28,8 @@ class Profile(BaseModel):
     projects: List[Project]
     experience: List[str]
     target_roles: List[str]
-    search_keywords: List[str]  # phrases that should appear in a matching job post
-    strengths: str  # 2-3 sentences: what this person is unusually good at, with evidence
+    search_keywords: List[str]
+    strengths: str
 
 
 def resume_text():

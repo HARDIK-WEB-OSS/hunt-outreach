@@ -1,12 +1,3 @@
-"""Find people to write to at matched companies.
-
-Free sources, in order:
-  1. Hunter.io free tier (domain search ~25/month, verifications ~50/month) - recruiters, managers, engineers
-  2. GitHub org public members who list a public email (engineers -> referral asks)
-  3. Manual CSV import from Chrome extensions / exports (Apollo, ContactOut, SignalHire, Hunter, Snov, Lusha...)
-     -> python hunt.py import-contacts file.csv
-     Rows with a name but no email get an address built from the company's email pattern (marked 'guessed').
-"""
 import csv
 import re
 import unicodedata
@@ -61,8 +52,6 @@ def add_contact(con, company, name, title, email, source, verified, linkedin="")
     return cur.rowcount > 0
 
 
-# ---------------- Hunter ----------------
-
 def hunter_domain_search(con, company, domain):
     key = env("HUNTER_API_KEY")
     s = settings()["contacts"]
@@ -100,10 +89,8 @@ def hunter_verify(con, email):
     db.bump_usage(con, "hunter_verify")
     if r.status_code != 200:
         return None
-    return (r.json().get("data") or {}).get("status")  # valid | invalid | accept_all | webmail | disposable | unknown
+    return (r.json().get("data") or {}).get("status")
 
-
-# ---------------- GitHub ----------------
 
 def github_engineers(con, company, org, want=3):
     token = env("GITHUB_TOKEN")
@@ -131,8 +118,6 @@ def github_engineers(con, company, org, want=3):
                          "github", "public_profile", u.get("html_url", ""))
     return n
 
-
-# ---------------- Manual import ----------------
 
 HEADER_MAP = {
     "email": ["email", "email address", "work email", "business email", "emails", "e-mail", "value"],
@@ -188,8 +173,6 @@ def import_csv(path):
     if skipped:
         print("  tip: rows without email need the company's pattern - run `python hunt.py pattern <company> '{first}.{last}' <domain>`")
 
-
-# ---------------- Auto-find for matched companies ----------------
 
 def run():
     if no_api():

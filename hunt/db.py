@@ -38,7 +38,7 @@ _migrated: set[str] = set()
 
 
 def connect():
-    path = str(user_dir() / "hunt.db")  # one database per user: their jobs, contacts, drafts, sent log, warmup
+    path = str(user_dir() / "hunt.db")
     con = sqlite3.connect(path, timeout=30)
     con.row_factory = sqlite3.Row
     if path not in _migrated:

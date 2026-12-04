@@ -42,6 +42,7 @@ import { MultiSelect } from "@/components/hunt/multi-select";
 import { ResumeInput } from "@/components/hunt/resume-input";
 import { SettingsView } from "@/components/hunt/settings";
 import { Logo } from "@/components/hunt/logo";
+import { ThemeToggle } from "@/components/hunt/theme-toggle";
 
 type DashboardTab = "Jobs" | "Drafts" | "Applied" | "Sent" | "Hidden" | "Settings";
 type View = "all" | "short" | "startups" | "big" | "email" | "notapplied" | "open";
@@ -108,13 +109,11 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
   const filtersLoaded = useRef(false);
 
   const refreshState = useCallback(async () => {
-    try { setSt(await api.state()); } catch { /* next poll retries */ }
+    try { setSt(await api.state()); } catch {  }
   }, []);
   const loadJobs = useCallback(async () => { try { setJobs(await api.jobs()); } catch (e) { toast.error(errText(e)); } }, []);
   const loadDrafts = useCallback(async () => { try { setDrafts(await api.drafts()); } catch (e) { toast.error(errText(e)); } }, []);
 
-  // Follow a background task until it ends. Tasks run on the server, so this also picks up tasks started
-  // before the tab was closed and reopened.
   const track = useCallback((tid: string, onDone?: (t: Task) => void) => {
     if (tracked.current.has(tid)) return;
     tracked.current.add(tid);
@@ -299,6 +298,8 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
           <span className="hunt-brand-divider" />
           <span className="hunt-brand-context">Job search</span>
         </div>
+        <div className="hunt-topbar__right">
+        <ThemeToggle />
         <div className="hunt-daily-summary" aria-label={`Today: ${st?.sent_today ?? 0} of ${st?.cap_today ?? 0} sent, ${st?.applied_today ?? 0} applied`}>
           <div className="hunt-daily-summary__line">
             <span className="hunt-today-label">Today:</span>
@@ -309,6 +310,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
           <div className="hunt-daily-progress" role="progressbar" aria-label="Daily sending cap" aria-valuenow={capPct} aria-valuemin={0} aria-valuemax={100}>
             <span style={{ width: `${capPct}%` }} />
           </div>
+        </div>
         </div>
       </header>
 
@@ -547,7 +549,7 @@ function DraftsView({ drafts, setDrafts, account, sending, track, afterTask, onS
 
   useEffect(() => {
     if (selected) setEdit({ to: selected.to ?? "", subject: selected.subject ?? "", body: selected.body ?? "" });
-  }, [selected?.id, selected?.body, selected?.subject, selected?.to]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.body, selected?.subject, selected?.to]);
 
   useEffect(() => {
     const load = () => api.sendlog().then(setLog).catch(() => undefined);

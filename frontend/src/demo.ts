@@ -1,5 +1,3 @@
-// Demo mode (Vercel): a fake backend that runs in the browser. Sample companies are fictional, example.com URLs,
-// nothing is fetched, stored on a server, or sent. Only built into the demo bundle (npm run build:demo).
 import type { Account, AppState, Draft, JobRow, SearchReq, SecretName, SentRow, Task } from "./api";
 
 const LINKS: Record<SecretName, string> = {

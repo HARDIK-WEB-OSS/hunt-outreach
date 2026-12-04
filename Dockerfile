@@ -1,4 +1,3 @@
-# Hosted mode: accounts + per-user data in /data, UI built in the image. Auto-fill apply is local-only and hidden here.
 FROM node:22-alpine AS ui
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
@@ -10,7 +9,6 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 APP_MODE=hosted DATA_DIR=/data HOST=0.0.0.0 PORT=8765
 WORKDIR /app
 COPY requirements.txt ./
-# Playwright is in requirements for local Auto-fill; its browsers are not installed in the image.
 RUN pip install -r requirements.txt
 COPY . .
 COPY --from=ui /ui/dist ./frontend/dist

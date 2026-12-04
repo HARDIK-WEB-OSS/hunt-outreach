@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# One-command start on macOS / Linux: creates .venv, installs everything, starts Hunt at http://127.0.0.1:8765
 set -euo pipefail
 cd "$(dirname "$0")"
 

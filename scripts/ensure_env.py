@@ -1,5 +1,3 @@
-"""Used by run.bat / run.sh: create .env from .env.example if missing, and make sure APP_SECRET is set.
-Never prints the secret."""
 import secrets
 import shutil
 from pathlib import Path

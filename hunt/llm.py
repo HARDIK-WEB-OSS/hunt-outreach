@@ -1,4 +1,3 @@
-"""Thin wrapper over the Anthropic SDK: structured outputs + web-search research."""
 import anthropic
 
 from .config import settings
@@ -10,7 +9,7 @@ _client = None
 def client():
     global _client
     if _client is None:
-        _client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY (loaded from .env)
+        _client = anthropic.Anthropic()
     return _client
 
 
@@ -19,13 +18,12 @@ def _model(role):
 
 
 def parse(schema, system, prompt, role="writer", effort="medium", max_tokens=16000):
-    """Return a validated pydantic `schema` instance, or None if the model declined."""
     try:
         resp = client().beta.messages.parse(
             model=_model(role),
             max_tokens=max_tokens,
             betas=[FALLBACK_BETA],
-            fallbacks="default",  # re-run on a fallback model if a safety classifier declines
+            fallbacks="default",
             output_config={"effort": effort},
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": prompt}],
@@ -41,14 +39,13 @@ def parse(schema, system, prompt, role="writer", effort="medium", max_tokens=160
 
 
 def research(prompt, max_searches=4):
-    """Free-text research using Claude's server-side web search + fetch. Returns plain text."""
     messages = [{"role": "user", "content": prompt}]
     tools = [
         {"type": "web_search_20260209", "name": "web_search", "max_uses": max_searches},
         {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3},
     ]
     resp = None
-    for _ in range(4):  # handle pause_turn continuations
+    for _ in range(4):
         resp = client().beta.messages.create(
             model=_model("research"),
             max_tokens=16000,

@@ -6,7 +6,6 @@ import { api, errText, type AppState } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-/** Upload (PDF, DOCX, TXT) or paste a resume. Groq then reads degree, graduation year and skills. */
 export function ResumeInput({ onDone, compact }: { onDone: (s: AppState) => void; compact?: boolean }) {
   const file = useRef<HTMLInputElement>(null);
   const [paste, setPaste] = useState(false);

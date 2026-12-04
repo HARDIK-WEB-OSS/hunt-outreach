@@ -1,4 +1,3 @@
-"""Score each candidate job against the resume with Claude; keep only real matches."""
 from typing import List
 
 from pydantic import BaseModel
@@ -8,11 +7,11 @@ from .config import settings
 
 
 class Match(BaseModel):
-    score: int  # 0-100
-    level_ok: bool  # internship / new-grad / entry level, open to a student graduating in the given year
+    score: int
+    level_ok: bool
     location_ok: bool
-    lead_project: str  # exact project name from the profile that best proves fit
-    reason: str  # one sentence, concrete
+    lead_project: str
+    reason: str
     gaps: List[str]
 
 

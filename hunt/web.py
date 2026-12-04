@@ -1,4 +1,3 @@
-"""Local review dashboard: http://127.0.0.1:5050 - approve / edit / skip every email before it is sent."""
 import re
 
 from flask import Flask, redirect, render_template_string, request, url_for

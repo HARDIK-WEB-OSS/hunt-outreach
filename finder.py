@@ -1,4 +1,3 @@
-"""Startup vs big company, published contact discovery on the company's own site, and LinkedIn search links."""
 import re
 from urllib.parse import quote_plus, urlparse
 from urllib.robotparser import RobotFileParser
@@ -9,7 +8,7 @@ from hunt.config import env
 from jobs import BAD_EMAIL, EMAIL
 
 UA = "job-outreach/1.0 (personal job search; respects robots.txt)"
-BIG_AT = 40  # a company with this many open roles in the fetch is treated as big
+BIG_AT = 40
 JOB_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "himalayas.app", "remotive.com", "jobicy.com",
              "arbeitnow.com", "ycombinator.com", "linkedin.com", "indeed.", "adzuna.", "smartrecruiters.com", "github.com",
              "workatastartup.com", "wellfound.com", "notion.site", "google.com", "forms.gle", "typeform.com")
@@ -51,7 +50,6 @@ def _best(found: dict[str, str]) -> tuple[str, str]:
 
 
 def _crawl(d: str) -> dict[str, str]:
-    """Emails at the company's own domain published on its own site (robots.txt respected)."""
     base, root = f"https://{d}", _root(d)
     rp = RobotFileParser()
     try:
@@ -78,7 +76,6 @@ def _crawl(d: str) -> dict[str, str]:
 
 
 def _github_org(company: str) -> tuple[str, str]:
-    """(website domain, published org email) from the company's GitHub organisation. Needs GITHUB_TOKEN."""
     token = env("GITHUB_TOKEN")
     if not token:
         return "", ""
@@ -117,7 +114,6 @@ def _tavily(company: str, root: str) -> dict[str, str]:
 
 
 def _hunter(root: str) -> dict[str, str]:
-    """Generic addresses Hunter has seen published on the web, with the page it saw each on. Guessed ones are dropped."""
     key = env("HUNTER_API_KEY")
     if not key:
         return {}
@@ -137,11 +133,6 @@ def _hunter(root: str) -> dict[str, str]:
 
 
 def find_contact(job: dict) -> tuple[str, str]:
-    """Returns (email, page_url) for an address published on the web for this company, or ("", reason).
-
-    Order: the company's own site, then (only with the user's keys) its GitHub organisation, Tavily search restricted
-    to the company's domain, and Hunter's published generic addresses. Every result carries the page it was found on.
-    """
     d = domain(job)
     gh_site, gh_email = _github_org(job["company"]) if not d or env("GITHUB_TOKEN") else ("", "")
     d = d or gh_site

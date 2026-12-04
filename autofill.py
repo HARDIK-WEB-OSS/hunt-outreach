@@ -1,9 +1,3 @@
-"""Auto-fill an application form (Greenhouse, Lever, Ashby, Workable) in a visible browser. Local mode only.
-
-It fills name, email, phone, LinkedIn, GitHub, college and graduation year, uploads the resume, and answers
-free-text questions with Groq using only the resume and the job post. It NEVER clicks Submit: the browser stays
-open for you to check every field and submit yourself. Questions the resume can't answer are left empty.
-"""
 import re
 from pathlib import Path
 
@@ -12,7 +6,6 @@ from groqllm import GroqError, chat_json
 ATS_HOSTS = {"greenhouse.io": "greenhouse", "lever.co": "lever", "ashbyhq.com": "ashby", "workable.com": "workable"}
 NUM = re.compile(r"\d+(?:[.,]\d+)?%?")
 
-# label regex -> profile field. Checked in order; the first match wins.
 FIELDS = [
     (r"first\s*name|given\s*name|preferred\s*first", "first"),
     (r"last\s*name|surname|family\s*name", "last"),
@@ -25,13 +18,12 @@ FIELDS = [
     (r"^(\*\s*)?(full\s*|legal\s*)?name\b|your\s*name", "name"),
     (r"website|portfolio|personal\s*(site|url)", "github"),
 ]
-# Never auto-answered: personal, legal or preference questions only the candidate can answer.
 SKIP = re.compile(r"(?i)salary|compensation|visa|sponsor|authori[sz]ed|gender|race|ethnic|veteran|disab|pronoun|"
                   r"address|street|zip|postal|city|country|location|referr|how did you hear|start date|notice|"
                   r"relocat|citizen|birth|age\b|signature|consent|agree|privacy|current company|employer|"
                   r"earliest|when.{0,30}start|deadline|timeline|availability|pronounc|preferred name|nickname|"
                   r"cover letter|captcha|policy|arbitrat|"
-                  r"^\W*(are|do|have|will|would|can|did|is)\s+you\b")  # yes/no questions are yours to answer
+                  r"^\W*(are|do|have|will|would|can|did|is)\s+you\b")
 
 SYSTEM = """You fill job-application questions for a candidate. Return JSON: {"answers": [{"id": <id>, "answer": "..."}]}.
 Answer each question in 1-4 plain sentences, first person, using ONLY facts stated in the resume or the job post.
@@ -46,7 +38,6 @@ JS_SCAN = """() => {
     const t = (el.getAttribute('type') || 'text').toLowerCase();
     if (!['text','email','tel','url','number','file',''].includes(t) && el.tagName !== 'TEXTAREA') continue;
     if (el.disabled || el.readOnly) continue;
-    // dropdowns (react-select, comboboxes) are left for you: typing into them would pick an option
     if (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') ||
         el.closest('[class*="select__input"], [class*="select__value"], [role="listbox"]')) continue;
     if (t !== 'file' && el.offsetParent === null) continue;
@@ -115,13 +106,12 @@ def _answers(questions: list[dict], job: dict, resume: str) -> dict[int, str]:
             k, text = int(a.get("id")), str(a.get("answer") or "").strip()
         except (TypeError, ValueError):
             continue
-        if text and all(n.lower() in allowed for n in NUM.findall(text)):  # drop answers with made-up numbers
+        if text and all(n.lower() in allowed for n in NUM.findall(text)):
             res[k] = text
     return res
 
 
 def run(job: dict, me: dict, email: str, resume: str, resume_file: Path | None, log) -> dict:
-    """Blocks until you close the browser tab. Returns what was filled."""
     from playwright.sync_api import sync_playwright
 
     url = apply_url(job["url"])
@@ -138,7 +128,7 @@ def run(job: dict, me: dict, email: str, resume: str, resume_file: Path | None, 
         for fi, frame in enumerate(frames):
             try:
                 fields = frame.evaluate(JS_SCAN)
-            except Exception:  # noqa: BLE001 - cross-origin or detached frames
+            except Exception:
                 continue
             for f in fields:
                 loc = frame.locator(f'[data-hunt-idx="{f["idx"]}"]')
@@ -152,12 +142,12 @@ def run(job: dict, me: dict, email: str, resume: str, resume_file: Path | None, 
                             loc.set_input_files(str(resume_file))
                             uploaded = True
                             filled.append("Resume upload")
-                        except Exception as e:  # noqa: BLE001
+                        except Exception as e:
                             left.append(f"Resume upload ({type(e).__name__})")
                     continue
                 if not f["empty"]:
                     continue
-                if SKIP.search(label):  # personal / legal / preference questions stay yours to answer
+                if SKIP.search(label):
                     if f["required"]:
                         left.append(label[:60])
                     continue
@@ -166,7 +156,7 @@ def run(job: dict, me: dict, email: str, resume: str, resume_file: Path | None, 
                     try:
                         loc.fill(vals[key])
                         filled.append(label[:60])
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         left.append(label[:60])
                 elif not key and not SKIP.search(label) and (f["tag"] == "textarea" or len(label) > 25):
                     questions.append({"key": len(questions), "frame": fi, "idx": f["idx"], "label": label})
@@ -187,7 +177,7 @@ def run(job: dict, me: dict, email: str, resume: str, resume_file: Path | None, 
                 try:
                     frames[q["frame"]].locator(f'[data-hunt-idx="{q["idx"]}"]').fill(text)
                     filled.append(q["label"][:60])
-                except Exception:  # noqa: BLE001
+                except Exception:
                     left.append(q["label"][:60])
         if not uploaded and resume_file:
             left.append("Resume upload (no upload field found)")

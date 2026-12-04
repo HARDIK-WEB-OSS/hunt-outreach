@@ -1,4 +1,3 @@
-"""Fetch, normalize, filter and score jobs from free sources. Reuses the source adapters in hunt/."""
 import hashlib
 import json
 import re
@@ -79,8 +78,6 @@ def pdf_text(f) -> str:
         return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages)
 
 
-# ---------- sources ----------
-
 REQ_TIMEOUT = 8
 YC_FILE = DATA / "yc_boards.json"
 
@@ -97,8 +94,6 @@ def _get(url: str, **params):
                 raise
             time.sleep(2 if code == 429 else 1)
 
-
-# ---------- job APIs (every page) ----------
 
 def _himalayas(q, locs):
     out, seen = [], set()
@@ -120,7 +115,7 @@ def _himalayas(q, locs):
                                 type_hint=j.get("employmentType", ""), posted_at=feeds._ts(j.get("pubDate"))))
         if not js or not new:
             break
-        time.sleep(1.0)  # 60 requests/minute limit
+        time.sleep(1.0)
     return out
 
 
@@ -198,8 +193,6 @@ def _adzuna(q, locs):
                 break
     return out
 
-
-# ---------- company job boards (Greenhouse / Lever / Ashby / Workable) ----------
 
 def _gh(slug):
     for j in _get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", content="true").json().get("jobs", []):
@@ -290,7 +283,6 @@ def _probe_one(ats: str, slug: str) -> bool:
 
 
 def build_yc_boards(log=print) -> int:
-    """One-time mapping of hiring YC companies to their public ATS board (yc-oss open dataset)."""
     cos = requests.get("https://yc-oss.github.io/api/companies/hiring.json", headers=feeds.H, timeout=60).json()
     cos = [c for c in cos if c.get("status") in ("Active", "Public", None)]
     log(f"probing {len(cos)} hiring YC companies")
@@ -317,10 +309,7 @@ def build_yc_boards(log=print) -> int:
     return len(found)
 
 
-# ---------- run every source, every click ----------
-
 def _both(fn):
-    """Searchable source: run the '<keyword> intern' query too when Internship is picked."""
     def run(qs, locs):
         out, seen = [], set()
         for q in qs:
@@ -360,7 +349,6 @@ def _norm(j: dict, source: str) -> dict:
 
 
 def raw_jobs(q: str, locs: list[str], progress=None, intern=False) -> tuple[list[dict], dict[str, str]]:
-    """Every source, every page, in parallel. Runs only when Find jobs is clicked; no cache, no caps."""
     qs = [f"{q} intern", q] if intern else [q]
     status, results = {}, {}
 
@@ -381,8 +369,6 @@ def raw_jobs(q: str, locs: list[str], progress=None, intern=False) -> tuple[list
                 progress(i / len(SOURCES), f"{name}: {status[name]} ({i}/{len(SOURCES)} sources done)")
     return [j for js in results.values() for j in js], status
 
-
-# ---------- filter + score ----------
 
 def role_ok(j: dict, roles: list[str]) -> bool:
     t, h = j["title"], j["type_hint"]
@@ -506,8 +492,6 @@ def fetch(roles: list[str], locations: list[str], mode: str, keywords: str, resu
     status["hidden"] = ", ".join(f"{n} {k}" for k, n in hidden.items()) or "none"
     return out, status
 
-
-# ---------- manual boards (deep links only) ----------
 
 def deep_links(roles: list[str], locations: list[str], mode: str, keywords: str) -> dict[str, str]:
     kw = keywords.split(",")[0].strip() or "software engineer"

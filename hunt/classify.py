@@ -1,8 +1,3 @@
-"""Free, instant job tagging: role type, region, remote, and a resume-match score (no AI, no API).
-
-Everything here runs locally on the title / location / description text, so the dashboard can filter and rank
-thousands of listings without spending Claude usage. Claude screening (/hunt) is optional, for the top ones.
-"""
 import json
 import re
 
@@ -12,12 +7,12 @@ PREFS = DATA / "prefs.json"
 TERMS = DATA / "resume_terms.json"
 
 DEFAULT_PREFS = {
-    "roles": ["intern", "new_grad"],          # intern | new_grad | full_time | contract
-    "regions": ["india", "remote"],           # india | us | global | remote
+    "roles": ["intern", "new_grad"],
+    "regions": ["india", "remote"],
     "hide_senior": True,
-    "min_match": 35,                          # 0-100 local resume-match score
+    "min_match": 35,
     "daily_target": 100,
-    "sources": [],                            # empty = all enabled sources
+    "sources": [],
 }
 
 
@@ -40,8 +35,6 @@ def save_prefs(p):
 def _rx(words):
     return re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?![a-z0-9])")
 
-
-# ---------------- role type ----------------
 
 INTERN = _rx(["intern", "interns", "internship", "internships", "trainee", "apprentice", "apprenticeship", "co-op",
               "coop", "summer student", "working student", "werkstudent", "praktikum", "stage", "stagiaire"])
@@ -70,8 +63,6 @@ def is_senior(title):
     return bool(SENIOR.search((title or "").lower()))
 
 
-# ---------------- region ----------------
-
 INDIA = _rx(["india", "ind", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "new delhi", "gurugram",
              "gurgaon", "noida", "chennai", "kolkata", "ahmedabad", "jaipur", "indore", "bhopal", "kochi", "trivandrum",
              "thiruvananthapuram", "coimbatore", "chandigarh", "mohali", "nagpur", "lucknow", "vadodara", "mysore",
@@ -91,7 +82,6 @@ WORLDWIDE = _rx(["anywhere", "worldwide", "global", "any timezone", "any time zo
 
 
 def region_of(location, remote_hint=False):
-    """-> (region, remote). region: india | us | other | anywhere."""
     loc = location or ""
     low = loc.lower()
     remote = bool(remote_hint or REMOTE.search(low))
@@ -108,7 +98,6 @@ def region_of(location, remote_hint=False):
 
 
 def region_filter_sql(regions):
-    """SQL WHERE fragment for the dashboard's location chips."""
     parts = []
     if "india" in regions:
         parts.append("region='india'")
@@ -127,9 +116,6 @@ def role_filter_sql(roles, hide_senior):
     return f"({sql}{' AND senior=0' if hide_senior else ''})"
 
 
-# ---------------- resume match ----------------
-
-# Vocabulary used to pull skills out of the resume text (anything here that appears in the resume becomes a match term).
 SINGLE = """python java c++ c# golang rust scala kotlin typescript javascript sql matlab julia bash linux docker kubernetes
 aws gcp azure terraform ci/cd mlops airflow spark pyspark hadoop kafka dbt snowflake bigquery postgres postgresql mysql
 mongodb redis elasticsearch fastapi flask django react node.js graphql ml ai nlp llm llms genai rag retrieval embeddings
@@ -167,7 +153,6 @@ def extract_terms(text):
 
 
 def resume_terms():
-    """Match terms = skills found in resume.pdf + skills in data/profile.json + settings keywords."""
     try:
         cached = json.loads(TERMS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -186,7 +171,7 @@ def resume_terms():
         pass
     terms |= {k.lower() for k in settings()["search"].get("keywords", [])}
     terms -= {"git", "sql", "java", "c++", "react", "linux", "system design", "data structures", "algorithms",
-              "data structures & algorithms"}  # too common to signal fit
+              "data structures & algorithms"}
     return sorted(terms)
 
 
@@ -202,7 +187,6 @@ def _terms_rx(terms):
 
 
 def match_score(title, description, terms):
-    """0-100 local fit score. Title domain match dominates; skill overlap with the resume adds; seniority subtracts."""
     t = (title or "").lower()
     d = (description or "")[:8000].lower()
     score = 0
@@ -223,7 +207,6 @@ def match_score(title, description, terms):
 
 
 def tag(job, terms):
-    """Add role_type / senior / region / remote / rel / hits to a job dict (in place)."""
     job["role_type"] = role_of(job.get("title"), job.get("type_hint", ""))
     job["senior"] = int(is_senior(job.get("title")))
     region, remote = region_of(job.get("location"), job.get("remote_hint", False))

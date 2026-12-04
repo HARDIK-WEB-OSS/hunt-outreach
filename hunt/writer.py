@@ -1,4 +1,3 @@
-"""Write one unique email per (job, person), plus optional in-thread follow-ups. Everything lands in the review queue."""
 import re
 from datetime import datetime, timedelta
 
@@ -92,7 +91,6 @@ def compose(con, job, contact, ptext):
 
 
 def pick_people(con, company, n):
-    """Prefer one recruiter + one engineer/manager; never re-contact someone."""
     rows = con.execute(
         "SELECT c.* FROM contacts c WHERE c.company=? AND c.verified!='invalid' "
         "AND c.email NOT IN (SELECT email FROM optout) "
@@ -100,7 +98,7 @@ def pick_people(con, company, n):
     order = {"recruiter": 0, "engineer": 1, "manager": 2, "other": 3}
     rows = sorted(rows, key=lambda r: (order.get(r["kind"], 9), r["verified"] == "guessed"))
     chosen, kinds = [], set()
-    for r in rows:  # first pass: diversity of kinds
+    for r in rows:
         if r["kind"] not in kinds and len(chosen) < n:
             chosen.append(r)
             kinds.add(r["kind"])

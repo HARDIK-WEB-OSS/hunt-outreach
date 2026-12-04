@@ -1,8 +1,3 @@
-"""Claude Code mode: the script exports AI tasks as JSON files, Claude Code (your plan) does them, the script imports results.
-
-data/handoff/match_tasks.json   -> Claude Code -> data/handoff/match_results.json  -> import-match
-data/handoff/write_tasks.json   -> Claude Code -> data/handoff/write_results.json  -> import-write
-"""
 import json
 import re
 from datetime import datetime, timedelta
@@ -28,8 +23,6 @@ def _load(path):
         return json.load(f)
 
 
-# ---------------- profile ----------------
-
 def import_profile(path):
     try:
         p = profile.Profile.model_validate(_load(path))
@@ -38,8 +31,6 @@ def import_profile(path):
     profile.PROFILE.write_text(p.model_dump_json(indent=2), encoding="utf-8")
     print(f"profile saved: {len(p.projects)} projects, {len(p.skills)} skills -> {profile.PROFILE}")
 
-
-# ---------------- matching ----------------
 
 def export_match(limit=40):
     s = settings()
@@ -83,8 +74,6 @@ def import_match(path=None):
     con.commit()
     print(f"import-match: {len(data.get('results', []))} scored, {kept} matched, {bad} invalid")
 
-
-# ---------------- writing ----------------
 
 def export_write(limit=None):
     s = settings()
@@ -200,8 +189,6 @@ def import_write(path=None):
     con.commit()
     print(f"import-write: {made} drafts + {fups} follow-ups queued for review, {rejected} rejected. Next: python hunt.py review")
 
-
-# ---------------- contacts (no-API mode: found by web research) ----------------
 
 CONTACT_RULES = (
     "For each company, find up to `want` real people currently working there, using web search only on public pages: "

@@ -6,6 +6,7 @@ import { api, errText, type Account, type Me } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProfileForm } from "@/components/hunt/profile-form";
+import { PasswordChecklist, passwordOk } from "@/components/hunt/password-rules";
 import { GmailHelp, OPTIONAL_KEYS, SecretRow } from "@/components/hunt/secrets";
 
 export function SettingsView({ me, account, setAccount, onDeleted }: {
@@ -60,7 +61,7 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
           {OPTIONAL_KEYS.map((k) => <SecretRow key={k} name={k} account={account} link={me.links[k]} onChange={setAccount} />)}
         </div>
 
-        <ChangePassword />
+        <ChangePassword email={account.email} />
 
         <div className="hx-panel hx-danger">
           <h2>Delete my account and all data</h2>
@@ -80,7 +81,7 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
   );
 }
 
-function ChangePassword() {
+function ChangePassword({ email }: { email: string }) {
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -106,13 +107,13 @@ function ChangePassword() {
         <span />
         <label className="hx-field"><span>New password</span>
           <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className="hx-input" />
-          <small>At least 8 characters.</small>
         </label>
         <label className="hx-field"><span>Repeat new password</span>
           <Input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} className="hx-input" />
         </label>
       </div>
-      <Button type="button" size="sm" className="hunt-primary-button hx-self-start" disabled={!cur || next.length < 8 || busy} onClick={save}>
+      {next ? <PasswordChecklist password={next} email={email} confirm={again} /> : null}
+      <Button type="button" size="sm" className="hunt-primary-button hx-self-start" disabled={!cur || !passwordOk(next, email) || next !== again || busy} onClick={save}>
         {busy ? "Saving…" : "Change password"}
       </Button>
     </div>

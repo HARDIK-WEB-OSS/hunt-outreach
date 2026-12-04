@@ -1,4 +1,3 @@
-"""Send approved drafts through Gmail (SMTP + app password) and detect replies/bounces over IMAP."""
 import email
 import imaplib
 import random
@@ -36,7 +35,6 @@ def send(dry_run=False, limit=None, log=print, stop=lambda: False):
         "JOIN contacts c ON c.id=d.contact_id LEFT JOIN drafts p ON p.id=d.parent_id "
         "WHERE d.status='approved' AND c.email NOT IN (SELECT email FROM optout) "
         "ORDER BY d.kind='followup', d.id").fetchall()
-    # never follow up someone who replied or bounced since approval
     rows = [r for r in rows if not (r["parent_id"] and con.execute(
         "SELECT 1 FROM drafts WHERE id=? AND (replied=1 OR bounced=1)", (r["parent_id"],)).fetchone())]
     rows = rows[:budget]
@@ -60,7 +58,7 @@ def send(dry_run=False, limit=None, log=print, stop=lambda: False):
         msg["Date"] = formatdate(localtime=True)
         mid = make_msgid(domain=user.split("@")[-1])
         msg["Message-ID"] = mid
-        if r["parent_mid"]:  # real threaded reply
+        if r["parent_mid"]:
             msg["In-Reply-To"] = r["parent_mid"]
             msg["References"] = r["parent_mid"]
         msg.set_content(r["body"])
@@ -92,7 +90,6 @@ def _addr(h):
 
 
 def sync(log=print):
-    """Mark replies, unsubscribes and bounces from the Gmail inbox."""
     s = settings()
     con = db.connect()
     pw = env("GMAIL_APP_PASSWORD", required=True)
@@ -114,7 +111,7 @@ def sync(log=print):
         _, hdr = imap.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
         frm = _addr(email.message_from_bytes(hdr[0][1]).get("From"))
         if not (frm in sent or "mailer-daemon" in frm or "postmaster" in frm):
-            continue  # only download messages that matter
+            continue
         _, msgdata = imap.fetch(num, "(BODY.PEEK[])")
         m = email.message_from_bytes(msgdata[0][1])
         refs = " ".join(filter(None, [m.get("In-Reply-To"), m.get("References")]))

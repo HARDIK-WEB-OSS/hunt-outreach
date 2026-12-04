@@ -1,4 +1,3 @@
-"""Read a resume (PDF / DOCX / TXT / pasted), extract the candidate profile with Groq, and judge job eligibility."""
 import hashlib
 import io
 import json
@@ -52,7 +51,6 @@ def _fallback(text: str) -> dict:
 
 
 def extract_profile(text: str) -> tuple[dict, str]:
-    """Returns (profile, note). note is '' on Groq success, else the error and that a regex fallback was used."""
     key = hashlib.md5(text.encode()).hexdigest()
     try:
         cache = json.loads(_cache_path().read_text(encoding="utf-8"))
@@ -89,7 +87,6 @@ HIGHER = re.compile(r"(?i)\b(ph\.?\s?d|master'?s|m\.?\s?tech|m\.?s\.?\b|m\.?sc|p
 
 
 def ineligible(job: dict, prof: dict) -> str | None:
-    """Short reason category if the candidate clearly can't apply, else None."""
     title, desc = job["title"], job["description"][:8000]
     intern = _has(title, ["intern", "internship", "trainee", "apprentice", "co-op"])
     level = (prof.get("degree_level") or "other").lower()

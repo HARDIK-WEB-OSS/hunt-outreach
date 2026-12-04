@@ -1,4 +1,3 @@
-"""Company research: what they build, where AI fits, stated vision, something recent. Cached per company."""
 from datetime import datetime, timedelta
 
 from . import db, llm

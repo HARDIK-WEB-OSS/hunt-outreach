@@ -1,4 +1,3 @@
-"""python mailer.py run [--dry-run] [--limit N] | sync | test  -- wraps hunt/mailer.py (cap, warmup, delays, opt-outs)."""
 import argparse
 import smtplib
 import ssl
@@ -10,7 +9,6 @@ from sysutil import keep_awake
 
 
 def send_test() -> str:
-    """Send one email to the configured Gmail. Returns 'ok' or the exact SMTP error."""
     s = settings()
     user = (s.get("me") or {}).get("gmail", "")
     pw = env("GMAIL_APP_PASSWORD")

@@ -1,8 +1,3 @@
-"""LLM calls in JSON mode: Groq (required), then Gemini if the user added a Gemini key.
-
-Raises GroqError with the real reason. Never falls back to a template. The model that wrote each draft is returned
-and shown next to the draft, so a Gemini-written draft is always labelled as such.
-"""
 import json
 import time
 
@@ -19,7 +14,6 @@ class GroqError(Exception):
 
 
 def _call(url: str, key: str, model: str, system: str, prompt: str, temperature: float, max_tokens: int):
-    """Returns (parsed_json | None, error_text)."""
     for _ in range(3):
         try:
             r = httpx.post(url, timeout=60, headers={"Authorization": f"Bearer {key}"}, json={

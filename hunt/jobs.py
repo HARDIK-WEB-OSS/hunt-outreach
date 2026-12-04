@@ -1,9 +1,3 @@
-"""Job discovery from free/legit sources.
-
-- Greenhouse / Lever / Ashby public job-board APIs (no key, unlimited) for companies in companies.yaml
-- JSearch (RapidAPI, free tier) - aggregates Google Jobs, which indexes LinkedIn, Naukri, Indeed, Glassdoor...
-- Adzuna India (free key)
-"""
 import html
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -92,7 +86,6 @@ def adzuna(query, app_id, app_key):
 
 
 def _has(text, words):
-    """Whole-word / whole-phrase match, so 'intern' doesn't hit 'internal' and 'ai' doesn't hit 'said'."""
     t = text.lower()
     return any(re.search(r"(?<![a-z0-9])" + re.escape(w.lower()) + r"(?![a-z0-9])", t) for w in words)
 
@@ -104,14 +97,13 @@ TECH_TITLE = ["engineer", "engineering", "developer", "scientist", "science", "r
 def location_ok(loc, f):
     loc = loc or ""
     if not loc.strip():
-        return True  # unknown -> let the AI matcher judge from the description
+        return True
     if _has(loc, f.get("locations", [])):
         return True
     return f.get("remote_ok", True) and _has(loc, ["remote", "anywhere"]) and not _has(loc, f.get("exclude_remote_regions", []))
 
 
 def prefilter(job, s):
-    """Cheap gate before spending AI tokens. Looks at title + location field only (descriptions are full of boilerplate)."""
     f = s["search"]
     title = job["title"]
     if f.get("exclude_title") and _has(title, f["exclude_title"]):

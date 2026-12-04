@@ -1,15 +1,3 @@
-"""Free job sources that need no key and no account.
-
-Each source returns job dicts: ext, company, title, location, url, description, posted_at, via,
-plus optional type_hint (employment type text) and remote_hint (bool).
-
-  remotive / remoteok / jobicy / himalayas / weworkremotely   remote job boards with public feeds (global hiring)
-  arbeitnow                                                    Europe (mostly Germany), public feed
-  hn                                                           Hacker News "Who is hiring?" monthly thread (startups, YC)
-  yc                                                           Y Combinator companies that are hiring, read from their
-                                                               own Greenhouse/Lever/Ashby/Workable boards
-LinkedIn / Indeed / Naukri / Glassdoor have no free public feed; they come in through JSearch (free RapidAPI key).
-"""
 import html
 import json
 import re
@@ -44,8 +32,6 @@ def _ts(v):
         return str(v or "")
 
 
-# ---------------- remote boards ----------------
-
 def remotive(queries):
     for j in _get("https://remotive.com/api/remote-jobs").json().get("jobs", []):
         yield dict(ext=str(j["id"]), company=(j.get("company_name") or "").strip(), title=j.get("title", ""),
@@ -55,7 +41,7 @@ def remotive(queries):
 
 
 def remoteok(queries):
-    for j in _get("https://remoteok.com/api").json()[1:]:  # item 0 is the legal notice
+    for j in _get("https://remoteok.com/api").json()[1:]:
         if not j.get("id"):
             continue
         yield dict(ext=str(j["id"]), company=j.get("company", ""), title=j.get("position", ""),
@@ -127,8 +113,6 @@ def arbeitnow(queries):
                        via="arbeitnow", type_hint=" ".join(j.get("job_types") or []), remote_hint=bool(j.get("remote")))
 
 
-# ---------------- Hacker News "Who is hiring?" ----------------
-
 ROLE_WORDS = re.compile(r"(?i)engineer|developer|scientist|intern|research|ml|ai|data|software|swe|founding|backend|"
                         r"frontend|full.?stack|devops|designer|product|analyst")
 LOC_WORDS = re.compile(r"(?i)remote|onsite|on-site|hybrid|anywhere|worldwide|[A-Z][a-z]+,\s*[A-Z]{2}\b|india|usa|\bus\b|"
@@ -160,8 +144,6 @@ def hn(queries):
                    apply_hint=html.unescape(link.group(1)) if link else "")
 
 
-# ---------------- Y Combinator companies (their own job boards) ----------------
-
 YC_CACHE = DATA / "yc_boards.json"
 YC_AI_TAGS = re.compile(r"(?i)\bai\b|machine learning|artificial intelligence|generative|nlp|llm|developer tools|"
                         r"data|analytics|search|robotics|computer vision|ml")
@@ -180,7 +162,6 @@ def _probe(slugs):
 
 
 def yc_boards(log=print, max_age_days=7):
-    """YC companies currently hiring -> their public ATS board. Probed once a week and cached (data/yc_boards.json)."""
     try:
         cache = json.loads(YC_CACHE.read_text(encoding="utf-8"))
         if datetime.fromisoformat(cache["at"]) > datetime.now() - timedelta(days=max_age_days):

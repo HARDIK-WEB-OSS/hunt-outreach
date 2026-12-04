@@ -1,8 +1,3 @@
-"""Hunt: API + UI server.  Local:  python server.py   (or run.bat / run.sh)   Hosted: see docker-compose.yml
-
-Every /api route except auth needs a signed-in user. Each user's work runs with that user's folder, database,
-profile and decrypted keys (userctx.CURRENT), so users never see each other's data.
-"""
 import json
 import os
 import re
@@ -32,7 +27,7 @@ from hunt import db, mailer as hmailer
 from hunt.config import ROOT, settings
 from userctx import CURRENT, User, submit
 
-MODE = (os.environ.get("APP_MODE") or "local").strip().lower()          # local | hosted
+MODE = (os.environ.get("APP_MODE") or "local").strip().lower()
 HOST = os.environ.get("HOST") or ("0.0.0.0" if MODE == "hosted" else "127.0.0.1")
 PORT = int(os.environ.get("PORT") or 8765)
 ALLOW_SIGNUP = (os.environ.get("ALLOW_SIGNUP") or "true").lower() != "false"
@@ -43,15 +38,12 @@ BATCH = 25
 EMAIL_RE = re.compile(r"^[\w.%+-]+@[\w-]+(\.[\w-]+)+$")
 AUTOFILL = MODE == "local"
 
-accounts.fernet()  # fail fast if APP_SECRET is missing
+accounts.fernet()
 app = FastAPI(title="Hunt", docs_url=None, redoc_url=None, openapi_url=None)
 
 
-# ---------------- security plumbing ----------------
-
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    # CSRF: browsers can't add a custom header cross-site without a CORS preflight, which this server never allows.
     if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD") \
             and request.headers.get("x-hunt") != "1":
         return JSONResponse({"detail": "Missing X-Hunt header"}, status_code=403)
@@ -78,8 +70,6 @@ def as_user(u: User):
     finally:
         CURRENT.reset(tok)
 
-
-# ---------------- per-user UI state ----------------
 
 DEFAULT = {"resume": "", "resume_name": "", "resume_file": "", "profile": None, "profile_note": "", "jobs": [],
            "status": {}, "fetch_secs": 0, "short": [], "hidden": [], "rejected": [], "contacts": {}, "drafts": {},
@@ -132,8 +122,6 @@ def best(js: list[dict]) -> dict:
     return max(js, key=lambda j: j["score"])
 
 
-# ---------------- auth ----------------
-
 class Creds(BaseModel):
     email: str
     password: str
@@ -158,7 +146,7 @@ def signup(c: Creds, response: Response):
     email = c.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(400, "Enter a valid email")
-    if err := accounts.check_password_rules(c.password):
+    if err := accounts.check_password_rules(c.password, email):
         raise HTTPException(400, err)
     first = accounts.count() == 0
     try:
@@ -197,8 +185,6 @@ class Password(BaseModel):
     password: str
 
 
-# ---------------- password change + reset ----------------
-
 PUBLIC_URL = (os.environ.get("PUBLIC_URL") or "").rstrip("/")
 FORGOT_MSG = ("If that account exists, a reset link has been emailed to it (valid 60 minutes). No email? On the computer "
               "or server running Hunt, run:  python server.py reset-password <your email>")
@@ -213,22 +199,20 @@ class ChangePw(BaseModel):
 def change_password(c: ChangePw, response: Response, u: User = Depends(auth)):
     if not accounts.verify(u.email, c.current):
         raise HTTPException(401, "Current password is wrong")
-    if err := accounts.check_password_rules(c.new):
+    if err := accounts.check_password_rules(c.new, u.email):
         raise HTTPException(400, err)
-    accounts.set_password(u.id, c.new)  # signs out every other device too
+    accounts.set_password(u.id, c.new)
     _login_cookie(response, u.id)
     return {"ok": True}
 
 
 def _reset_link_base() -> str:
-    # Never built from the request's Host header (a forged Host would send people a link to someone else's site).
     if PUBLIC_URL:
         return PUBLIC_URL
     return f"http://127.0.0.1:{PORT}" if MODE == "local" else ""
 
 
 def _send_reset(uid: int, to: str, link: str) -> bool:
-    """Server SMTP if configured (SMTP_HOST...), else the user's own saved Gmail. Returns False if neither works."""
     import smtplib
     import ssl
     from email.message import EmailMessage
@@ -263,7 +247,7 @@ def _send_reset(uid: int, to: str, link: str) -> bool:
             srv.send_message(msg)
         return True
     except (smtplib.SMTPException, OSError) as e:
-        print(f"password reset email failed: {type(e).__name__}")  # never the address or the link
+        print(f"password reset email failed: {type(e).__name__}")
         return False
 
 
@@ -276,13 +260,13 @@ def forgot(f: Forgot, request: Request):
     key = f"forgot|{request.client.host if request.client else ''}"
     if accounts.throttled(key):
         raise HTTPException(429, "Too many requests. Try again in 15 minutes.")
-    accounts.failed(key)  # counts every request: at most 5 per 15 minutes per address
+    accounts.failed(key)
     uid = accounts.user_id(f.email.strip().lower())
     base = _reset_link_base()
     if uid and base:
         link = f"{base}/reset?token={accounts.new_reset(uid)}"
         threading.Thread(target=_send_reset, args=(uid, f.email.strip().lower(), link), daemon=True).start()
-    return {"message": FORGOT_MSG}  # same answer whether or not the account exists
+    return {"message": FORGOT_MSG}
 
 
 class ResetReq(BaseModel):
@@ -292,7 +276,7 @@ class ResetReq(BaseModel):
 
 @app.post("/api/password/reset")
 def reset_password(r: ResetReq, response: Response):
-    if err := accounts.check_password_rules(r.password):
+    if err := accounts.check_password_rules(r.password, accounts.reset_email(r.token)):
         raise HTTPException(400, err)
     uid = accounts.use_reset(r.token)
     if not uid:
@@ -313,8 +297,6 @@ def delete_account(p: Password, request: Request, response: Response, u: User = 
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 
-
-# ---------------- settings: profile, keys, test email ----------------
 
 class Profile(BaseModel):
     name: str | None = None
@@ -363,7 +345,6 @@ def del_secret(name: str, u: User = Depends(auth)):
 
 @app.post("/api/secrets/{name}/test")
 def test_secret(name: str, s: Secret, u: User = Depends(auth)):
-    """Tests the value typed in the form, or the saved one if the form is empty. The value is never echoed back."""
     if name not in accounts.SECRET_FIELDS:
         raise HTTPException(404)
     value = _clean(name, s.value) or u.secrets.get(name, "")
@@ -392,8 +373,6 @@ def onboarded(u: User = Depends(auth)):
     accounts.set_onboarded(u.id)
     return accounts.public(u.id)
 
-
-# ---------------- state + resume ----------------
 
 def _today_counts(u: User) -> dict:
     with as_user(u):
@@ -452,8 +431,6 @@ async def resume(file: UploadFile | None = File(None), text: str = Form(""), u: 
     return state(u)
 
 
-# ---------------- tasks ----------------
-
 def start(u: User, lane: str, kind: str, fn) -> str:
     s = st(u)
     return worker.submit(u, lane, kind, fn, after=s.save)
@@ -466,8 +443,6 @@ def task(tid: str, u: User = Depends(auth)):
         raise HTTPException(404)
     return t
 
-
-# ---------------- jobs ----------------
 
 class Search(BaseModel):
     roles: list[str] = []
@@ -496,7 +471,7 @@ def search(q: Search, u: User = Depends(auth)):
             found = kept
         for j in found:
             j["key"] = drafts.job_key(j)
-        hidden = {h["key"] for h in s.S["hidden"]}  # jobs you hid stay hidden on every new search
+        hidden = {h["key"] for h in s.S["hidden"]}
         found = [j for j in found if j["key"] not in hidden]
         status["total"] = status.get("total", "").split(",")[0] + f", {len(found)} shown"
         with s.lock:
@@ -608,8 +583,6 @@ def links(roles: str = "", locations: str = "", modes: str = "", keywords: str =
                            m[0] if len(m) == 1 else "Any", keywords)
 
 
-# ---------------- contacts ----------------
-
 class Names(BaseModel):
     companies: list[str]
 
@@ -651,8 +624,6 @@ def set_contact(c: Contact, u: User = Depends(auth)):
     s.save()
     return {"ok": True}
 
-
-# ---------------- drafts ----------------
 
 JOB_FIELDS = ("key", "title", "company", "location", "url", "source", "description", "score")
 
@@ -763,10 +734,8 @@ def delete_draft(did: str, u: User = Depends(auth)):
     return {"ok": True}
 
 
-# ---------------- sending ----------------
-
 class SendReq(BaseModel):
-    ids: list[str] = []      # empty = every approved email draft
+    ids: list[str] = []
 
 
 def _send_log(u: User):
@@ -853,8 +822,6 @@ def history(u: User = Depends(auth)):
     return {"sent": sent, "applied": applied}
 
 
-# ---------------- auto-fill (local only) ----------------
-
 @app.post("/api/autofill/{key}")
 def run_autofill(key: str, u: User = Depends(auth)):
     if not AUTOFILL:
@@ -869,11 +836,8 @@ def run_autofill(key: str, u: User = Depends(auth)):
 
     def run(prog):
         return autofill.run(j, u.me, u.email, s.S["resume"], rf if rf and rf.exists() else None, prog)
-    # its own lane: the browser stays open until you close it, which must not block drafting or sending
     return {"task": start(u, f"autofill-{key}", "autofill", run)}
 
-
-# ---------------- UI ----------------
 
 if (DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
@@ -892,7 +856,6 @@ def spa(path: str):
 
 
 def _cli_reset(email: str) -> None:
-    """python server.py reset-password you@example.com  (for whoever runs the server; no email needed)"""
     import getpass
     import sys
     uid = accounts.user_id(email.strip().lower())
@@ -901,7 +864,7 @@ def _cli_reset(email: str) -> None:
     pw = getpass.getpass("New password: ")
     if pw != getpass.getpass("Repeat it: "):
         sys.exit("Passwords don't match")
-    if err := accounts.check_password_rules(pw):
+    if err := accounts.check_password_rules(pw, email):
         sys.exit(err)
     accounts.set_password(uid, pw)
     print("Password changed. Sign in with the new password.")

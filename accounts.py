@@ -1,8 +1,3 @@
-"""Accounts: bcrypt passwords, server-side sessions, and per-user secrets encrypted with Fernet (key from APP_SECRET).
-
-Secrets are decrypted only into memory for the user's own requests and tasks. They are never logged and never
-returned to the browser; the API only says whether each one is set.
-"""
 import base64
 import hashlib
 import json
@@ -65,14 +60,24 @@ def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-# ---------------- passwords + sessions ----------------
+COMMON = {"password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop",
+          "iloveyou", "admin123", "welcome1", "letmein1", "abc12345", "11111111", "00000000"}
 
-def check_password_rules(pw: str) -> str | None:
-    if len(pw) < 8:
-        return "Use at least 8 characters."
-    if len(pw.encode()) > 72:
-        return "Use at most 72 bytes (bcrypt limit)."
-    return None
+
+def check_password_rules(pw: str, email: str = "") -> str | None:
+    local = email.split("@")[0].lower()
+    rules = [
+        (len(pw) >= 8, "Use at least 8 characters."),
+        (len(pw.encode()) <= 72, "Use at most 72 characters."),
+        (any(c.islower() for c in pw), "Add a lowercase letter."),
+        (any(c.isupper() for c in pw), "Add an uppercase letter."),
+        (any(c.isdigit() for c in pw), "Add a number."),
+        (any(not c.isalnum() for c in pw), "Add a symbol, e.g. ! @ # $ %."),
+        (not pw[:1].isspace() and not pw[-1:].isspace(), "Remove spaces at the start or end."),
+        (not (len(local) >= 3 and local in pw.lower()), "Don't use your email name in the password."),
+        (pw.lower() not in COMMON, "That password is too common."),
+    ]
+    return next((msg for ok, msg in rules if not ok), None)
 
 
 def create(email: str, pw: str) -> int:
@@ -88,7 +93,7 @@ def verify(email: str, pw: str) -> int | None:
     with connect() as con:
         r = con.execute("SELECT id, pw_hash FROM users WHERE email=?", (email,)).fetchone()
     if not r:
-        bcrypt.checkpw(b"x", bcrypt.hashpw(b"y", bcrypt.gensalt(rounds=12)))  # same timing as a real check
+        bcrypt.checkpw(b"x", bcrypt.hashpw(b"y", bcrypt.gensalt(rounds=12)))
         return None
     return r["id"] if bcrypt.checkpw(pw.encode(), r["pw_hash"].encode()) else None
 
@@ -116,8 +121,6 @@ def end_session(token: str | None) -> None:
             con.execute("DELETE FROM sessions WHERE token_hash=?", (_h(token),))
 
 
-# ---------------- password change + reset ----------------
-
 RESET_MINUTES = 60
 
 
@@ -128,7 +131,6 @@ def user_id(email: str) -> int | None:
 
 
 def set_password(uid: int, pw: str) -> None:
-    """New password; signs the user out everywhere. Saved keys are encrypted with APP_SECRET, so they survive."""
     h = bcrypt.hashpw(pw.encode(), bcrypt.gensalt(rounds=12)).decode()
     with _lock, connect() as con:
         con.execute("UPDATE users SET pw_hash=? WHERE id=?", (h, uid))
@@ -145,8 +147,14 @@ def new_reset(uid: int) -> str:
     return token
 
 
+def reset_email(token: str) -> str:
+    with connect() as con:
+        r = con.execute("SELECT u.email FROM resets r JOIN users u ON u.id=r.user_id WHERE r.token_hash=? AND r.used=0 "
+                        "AND r.expires_at > ?", (_h(token), time.time())).fetchone()
+    return r["email"] if r else ""
+
+
 def use_reset(token: str) -> int | None:
-    """Single use: returns the user id and burns the token, or None if unknown, used or expired."""
     with _lock, connect() as con:
         r = con.execute("SELECT user_id FROM resets WHERE token_hash=? AND used=0 AND expires_at > ?",
                         (_h(token), time.time())).fetchone()
@@ -155,8 +163,6 @@ def use_reset(token: str) -> int | None:
         con.execute("UPDATE resets SET used=1 WHERE token_hash=?", (_h(token),))
         return r["user_id"]
 
-
-# ---------------- profile + secrets ----------------
 
 def row(uid: int) -> sqlite3.Row | None:
     with connect() as con:
@@ -173,14 +179,13 @@ def load(uid: int) -> User | None:
         try:
             dec[k] = fernet().decrypt(v.encode()).decode()
         except InvalidToken:
-            pass  # APP_SECRET changed: the user re-enters this key in Settings
+            pass
     d = USERS / str(uid)
     d.mkdir(parents=True, exist_ok=True)
     return User(id=uid, email=r["email"], dir=d, me=json.loads(r["profile"] or "{}"), secrets=dec)
 
 
 def public(uid: int) -> dict:
-    """What the browser may see: profile, which secrets are set (never their values), onboarding state."""
     r = row(uid)
     enc = json.loads(r["secrets"] or "{}")
     return {"email": r["email"], "profile": json.loads(r["profile"] or "{}"),
@@ -200,7 +205,6 @@ def update_profile(uid: int, fields: dict) -> None:
 
 
 def set_secret(uid: int, name: str, value: str | None) -> None:
-    """value None or '' deletes the secret."""
     if name not in SECRET_FIELDS:
         raise KeyError(name)
     with _lock, connect() as con:
@@ -239,7 +243,6 @@ def delete(uid: int) -> None:
 
 
 def import_legacy(uid: int) -> bool:
-    """Local mode only: give the first account the data from the single-user version (data/ui_state.json, hunt.db)."""
     d = USERS / str(uid)
     moved = False
     for src, dst in ((DATA / "ui_state.json", d / "state.json"), (DATA / "hunt.db", d / "hunt.db"),
@@ -249,8 +252,6 @@ def import_legacy(uid: int) -> bool:
             moved = True
     return moved
 
-
-# ---------------- login throttling ----------------
 
 _fails: dict[str, list[float]] = {}
 

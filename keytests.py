@@ -1,5 +1,3 @@
-"""The "Test" button for each key. Each test makes one cheap, read-only call and returns 'ok' or the exact error.
-The key is passed in, used for that one request, and never logged."""
 import smtplib
 import ssl
 
@@ -47,7 +45,7 @@ def test(name: str, value: str, extra: dict) -> str:
                      headers={"Authorization": f"Bearer {v}", "Accept": "application/vnd.github+json"})
     if name == "HUNTER_API_KEY":
         return _http("GET", "https://api.hunter.io/v2/account", params={"api_key": v})
-    if name == "TAVILY_API_KEY":  # costs 1 search credit
+    if name == "TAVILY_API_KEY":
         return _http("POST", "https://api.tavily.com/search", headers={"Authorization": f"Bearer {v}"},
                      json={"query": "test", "max_results": 1})
     if name == "GMAIL_APP_PASSWORD":

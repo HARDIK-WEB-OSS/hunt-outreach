@@ -1,5 +1,4 @@
 @echo off
-rem One-command start on Windows: creates .venv, installs everything, starts Hunt at http://127.0.0.1:8765
 setlocal
 cd /d "%~dp0"
 

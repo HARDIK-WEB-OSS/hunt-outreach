@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
-/** Sidebar filter: the same control for Role, Location and Mode. Pick any number; none = any. */
 export function MultiSelect({ label, options, value, onChange, anyLabel }: {
   label: string; options: string[]; value: string[]; onChange: (v: string[]) => void; anyLabel: string;
 }) {

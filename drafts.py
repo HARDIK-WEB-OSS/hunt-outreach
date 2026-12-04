@@ -1,4 +1,3 @@
-"""Unique Groq drafts per job: cold email (startups) or referral message (big companies). Queue approved emails."""
 import csv
 import hashlib
 import re
@@ -121,7 +120,6 @@ def draft_referral(job: dict, resume: str) -> dict:
 
 
 def draft(job: dict, resume: str, big: bool) -> dict:
-    """One unique draft for this job. Errors are returned, never replaced by a template."""
     from finder import find_contact
     try:
         if big:
@@ -173,7 +171,6 @@ def draft_to(job: dict, resume: str, email: str, src: str) -> dict:
 
 
 def queue(items: list[dict]) -> tuple[int, list[str]]:
-    """Insert approved email drafts into hunt.db as status=approved. Only published addresses are accepted."""
     con = db.connect()
     s = settings()
     done, skipped = 0, []

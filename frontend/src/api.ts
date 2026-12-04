@@ -1,4 +1,3 @@
-// Typed client for server.py. Every write carries X-Hunt: 1 (the server's CSRF check).
 
 export type Profile = {
   name?: string; gmail?: string; phone?: string; linkedin?: string; github?: string;
@@ -54,7 +53,6 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-/** Demo build (npm run build:demo, deployed on Vercel): every call is answered in the browser with sample data. */
 export const DEMO = import.meta.env.VITE_DEMO === "1";
 export const GITHUB_URL = import.meta.env.VITE_GITHUB_URL || "https://github.com/HARDIK-WEB-OSS/outreach";
 
@@ -75,7 +73,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     try {
       const j = await r.json();
       msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
-    } catch { /* not JSON */ }
+    } catch {  }
     throw new ApiError(r.status, msg);
   }
   return r.json() as Promise<T>;
