@@ -5,7 +5,6 @@ resume.pdf
 contacts.csv
 **/node_modules
 frontend/dist
-hunt-dashboard-source
 .claude
 __pycache__
 *.pyc
