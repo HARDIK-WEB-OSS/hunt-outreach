@@ -41,6 +41,7 @@ import { JobCard, tone, type CardAction } from "@/components/hunt/job-card";
 import { MultiSelect } from "@/components/hunt/multi-select";
 import { ResumeInput } from "@/components/hunt/resume-input";
 import { SettingsView } from "@/components/hunt/settings";
+import { Logo } from "@/components/hunt/logo";
 
 type DashboardTab = "Jobs" | "Drafts" | "Applied" | "Sent" | "Hidden" | "Settings";
 type View = "all" | "short" | "startups" | "big" | "email" | "notapplied" | "open";
@@ -293,7 +294,7 @@ export function HuntDashboard({ me, account, setAccount, onLogout }: {
           <Button type="button" variant="ghost" size="icon" className="hunt-sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar" onClick={toggleSidebar}>
             {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
           </Button>
-          <div className="hunt-brand-mark"><Sparkles size={16} /></div>
+          <div className="hunt-brand-mark"><Logo size={17} /></div>
           <span className="hunt-brand-name">Hunt</span>
           <span className="hunt-brand-divider" />
           <span className="hunt-brand-context">Job search</span>

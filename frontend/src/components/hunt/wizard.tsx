@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, Mail, Sparkles } from "lucide-react";
+import { Check, Mail } from "lucide-react";
 import { toast } from "sonner";
 
 import { api, errText, type Account, type AppState, type Me } from "@/api";
 import { Button } from "@/components/ui/button";
 import { ProfileForm } from "@/components/hunt/profile-form";
 import { ResumeInput } from "@/components/hunt/resume-input";
+import { Logo } from "@/components/hunt/logo";
 import { GmailHelp, OPTIONAL_KEYS, SecretRow } from "@/components/hunt/secrets";
 
 const STEPS = ["You", "Gmail", "Resume", "API keys", "Test email"] as const;
@@ -42,7 +43,7 @@ export function Wizard({ me, account, setAccount, onFinish, onLogout }: {
     <div className="hx-center">
       <div className="hx-card hx-wizard">
         <div className="hx-wizard__top">
-          <div className="hx-auth__brand"><div className="hunt-brand-mark"><Sparkles size={16} /></div><span className="hunt-brand-name">Set up Hunt</span></div>
+          <div className="hx-auth__brand"><div className="hunt-brand-mark"><Logo size={17} /></div><span className="hunt-brand-name">Set up Hunt</span></div>
           <button type="button" className="hx-link" onClick={onLogout}>Sign out</button>
         </div>
         <ol className="hx-steps">

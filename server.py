@@ -197,6 +197,111 @@ class Password(BaseModel):
     password: str
 
 
+# ---------------- password change + reset ----------------
+
+PUBLIC_URL = (os.environ.get("PUBLIC_URL") or "").rstrip("/")
+FORGOT_MSG = ("If that account exists, a reset link has been emailed to it (valid 60 minutes). No email? On the computer "
+              "or server running Hunt, run:  python server.py reset-password <your email>")
+
+
+class ChangePw(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/password/change")
+def change_password(c: ChangePw, response: Response, u: User = Depends(auth)):
+    if not accounts.verify(u.email, c.current):
+        raise HTTPException(401, "Current password is wrong")
+    if err := accounts.check_password_rules(c.new):
+        raise HTTPException(400, err)
+    accounts.set_password(u.id, c.new)  # signs out every other device too
+    _login_cookie(response, u.id)
+    return {"ok": True}
+
+
+def _reset_link_base() -> str:
+    # Never built from the request's Host header (a forged Host would send people a link to someone else's site).
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    return f"http://127.0.0.1:{PORT}" if MODE == "local" else ""
+
+
+def _send_reset(uid: int, to: str, link: str) -> bool:
+    """Server SMTP if configured (SMTP_HOST...), else the user's own saved Gmail. Returns False if neither works."""
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg["Subject"] = "Reset your Hunt password"
+    msg["To"] = to
+    msg.set_content(f"Someone asked to reset the password for {to} on Hunt.\n\nSet a new password (valid 60 minutes, "
+                    f"one use):\n{link}\n\nIf this wasn't you, ignore this email; your password stays the same.")
+    host = os.environ.get("SMTP_HOST", "").strip()
+    try:
+        if host:
+            user, pw = os.environ.get("SMTP_USER", ""), os.environ.get("SMTP_PASSWORD", "")
+            msg["From"] = os.environ.get("SMTP_FROM") or user
+            port = int(os.environ.get("SMTP_PORT") or 465)
+            if port == 465:
+                srv = smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=30)
+            else:
+                srv = smtplib.SMTP(host, port, timeout=30)
+                srv.starttls(context=ssl.create_default_context())
+            with srv:
+                if user:
+                    srv.login(user, pw)
+                srv.send_message(msg)
+            return True
+        u = accounts.load(uid)
+        gmail, pw = (u.me.get("gmail") or "").strip(), u.secrets.get("GMAIL_APP_PASSWORD", "")
+        if not (gmail and pw):
+            return False
+        msg["From"] = gmail
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as srv:
+            srv.login(gmail, pw)
+            srv.send_message(msg)
+        return True
+    except (smtplib.SMTPException, OSError) as e:
+        print(f"password reset email failed: {type(e).__name__}")  # never the address or the link
+        return False
+
+
+class Forgot(BaseModel):
+    email: str
+
+
+@app.post("/api/password/forgot")
+def forgot(f: Forgot, request: Request):
+    key = f"forgot|{request.client.host if request.client else ''}"
+    if accounts.throttled(key):
+        raise HTTPException(429, "Too many requests. Try again in 15 minutes.")
+    accounts.failed(key)  # counts every request: at most 5 per 15 minutes per address
+    uid = accounts.user_id(f.email.strip().lower())
+    base = _reset_link_base()
+    if uid and base:
+        link = f"{base}/reset?token={accounts.new_reset(uid)}"
+        threading.Thread(target=_send_reset, args=(uid, f.email.strip().lower(), link), daemon=True).start()
+    return {"message": FORGOT_MSG}  # same answer whether or not the account exists
+
+
+class ResetReq(BaseModel):
+    token: str
+    password: str
+
+
+@app.post("/api/password/reset")
+def reset_password(r: ResetReq, response: Response):
+    if err := accounts.check_password_rules(r.password):
+        raise HTTPException(400, err)
+    uid = accounts.use_reset(r.token)
+    if not uid:
+        raise HTTPException(400, "This reset link is invalid, used or expired. Ask for a new one.")
+    accounts.set_password(uid, r.password)
+    _login_cookie(response, uid)
+    return {"user": accounts.public(uid)}
+
+
 @app.post("/api/account/delete")
 def delete_account(p: Password, request: Request, response: Response, u: User = Depends(auth)):
     if not accounts.verify(u.email, p.password):
@@ -786,7 +891,27 @@ def spa(path: str):
     return FileResponse(DIST / "index.html")
 
 
+def _cli_reset(email: str) -> None:
+    """python server.py reset-password you@example.com  (for whoever runs the server; no email needed)"""
+    import getpass
+    import sys
+    uid = accounts.user_id(email.strip().lower())
+    if not uid:
+        sys.exit(f"No account for {email}")
+    pw = getpass.getpass("New password: ")
+    if pw != getpass.getpass("Repeat it: "):
+        sys.exit("Passwords don't match")
+    if err := accounts.check_password_rules(pw):
+        sys.exit(err)
+    accounts.set_password(uid, pw)
+    print("Password changed. Sign in with the new password.")
+
+
 if __name__ == "__main__":
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "reset-password":
+        _cli_reset(sys.argv[2])
+        sys.exit(0)
     import uvicorn
     url = f"http://127.0.0.1:{PORT}"
     print(f"Hunt is running at {url}  (mode: {MODE})")

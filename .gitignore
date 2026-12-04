@@ -16,3 +16,6 @@ frontend/node_modules/
 
 # Claude Code files
 .claude/
+
+# Vercel demo build output
+frontend/dist-demo/

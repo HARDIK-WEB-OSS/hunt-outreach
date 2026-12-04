@@ -52,7 +52,8 @@ def connect() -> sqlite3.Connection:
     CREATE TABLE IF NOT EXISTS users(
       id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, created_at TEXT,
       profile TEXT DEFAULT '{}', secrets TEXT DEFAULT '{}', test_ok_at TEXT, onboarded INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER, expires_at REAL);""")
+    CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER, expires_at REAL);
+    CREATE TABLE IF NOT EXISTS resets(token_hash TEXT PRIMARY KEY, user_id INTEGER, expires_at REAL, used INTEGER DEFAULT 0);""")
     return con
 
 
@@ -113,6 +114,46 @@ def end_session(token: str | None) -> None:
     if token:
         with connect() as con:
             con.execute("DELETE FROM sessions WHERE token_hash=?", (_h(token),))
+
+
+# ---------------- password change + reset ----------------
+
+RESET_MINUTES = 60
+
+
+def user_id(email: str) -> int | None:
+    with connect() as con:
+        r = con.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+    return r["id"] if r else None
+
+
+def set_password(uid: int, pw: str) -> None:
+    """New password; signs the user out everywhere. Saved keys are encrypted with APP_SECRET, so they survive."""
+    h = bcrypt.hashpw(pw.encode(), bcrypt.gensalt(rounds=12)).decode()
+    with _lock, connect() as con:
+        con.execute("UPDATE users SET pw_hash=? WHERE id=?", (h, uid))
+        con.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        con.execute("DELETE FROM resets WHERE user_id=?", (uid,))
+
+
+def new_reset(uid: int) -> str:
+    token = pysecrets.token_urlsafe(32)
+    with connect() as con:
+        con.execute("DELETE FROM resets WHERE expires_at < ? OR user_id=?", (time.time(), uid))
+        con.execute("INSERT INTO resets(token_hash, user_id, expires_at) VALUES(?,?,?)",
+                    (_h(token), uid, time.time() + RESET_MINUTES * 60))
+    return token
+
+
+def use_reset(token: str) -> int | None:
+    """Single use: returns the user id and burns the token, or None if unknown, used or expired."""
+    with _lock, connect() as con:
+        r = con.execute("SELECT user_id FROM resets WHERE token_hash=? AND used=0 AND expires_at > ?",
+                        (_h(token), time.time())).fetchone()
+        if not r:
+            return None
+        con.execute("UPDATE resets SET used=1 WHERE token_hash=?", (_h(token),))
+        return r["user_id"]
 
 
 # ---------------- profile + secrets ----------------
@@ -192,6 +233,7 @@ def count() -> int:
 def delete(uid: int) -> None:
     with _lock, connect() as con:
         con.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        con.execute("DELETE FROM resets WHERE user_id=?", (uid,))
         con.execute("DELETE FROM users WHERE id=?", (uid,))
     shutil.rmtree(USERS / str(uid), ignore_errors=True)
 

@@ -60,6 +60,8 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
           {OPTIONAL_KEYS.map((k) => <SecretRow key={k} name={k} account={account} link={me.links[k]} onChange={setAccount} />)}
         </div>
 
+        <ChangePassword />
+
         <div className="hx-panel hx-danger">
           <h2>Delete my account and all data</h2>
           <p className="hx-help">Deletes your login, resume, jobs, drafts, contacts, sent log and every saved key from this server. This can't be undone.</p>
@@ -75,5 +77,44 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
         </div>
       </div>
     </section>
+  );
+}
+
+function ChangePassword() {
+  const [cur, setCur] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (next !== again) { toast.error("The two new passwords don't match"); return; }
+    setBusy(true);
+    try {
+      await api.changePassword(cur, next);
+      setCur(""); setNext(""); setAgain("");
+      toast.success("Password changed. Other devices were signed out.");
+    } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="hx-panel">
+      <h2>Change password</h2>
+      <div className="hx-grid">
+        <label className="hx-field"><span>Current password</span>
+          <Input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} className="hx-input" />
+        </label>
+        <span />
+        <label className="hx-field"><span>New password</span>
+          <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className="hx-input" />
+          <small>At least 8 characters.</small>
+        </label>
+        <label className="hx-field"><span>Repeat new password</span>
+          <Input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} className="hx-input" />
+        </label>
+      </div>
+      <Button type="button" size="sm" className="hunt-primary-button hx-self-start" disabled={!cur || next.length < 8 || busy} onClick={save}>
+        {busy ? "Saving…" : "Change password"}
+      </Button>
+    </div>
   );
 }

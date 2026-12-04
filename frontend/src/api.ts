@@ -11,7 +11,7 @@ export type Account = {
   email: string; profile: Profile; secrets: Record<SecretName, boolean>; test_ok: boolean; onboarded: boolean;
 };
 export type Me = {
-  user: Account | null; mode: "local" | "hosted"; autofill: boolean; signup: boolean;
+  user: Account | null; mode: "local" | "hosted" | "demo"; autofill: boolean; signup: boolean;
   links: Record<SecretName, string>;
 };
 export type Task = {
@@ -54,7 +54,15 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** Demo build (npm run build:demo, deployed on Vercel): every call is answered in the browser with sample data. */
+export const DEMO = import.meta.env.VITE_DEMO === "1";
+export const GITHUB_URL = import.meta.env.VITE_GITHUB_URL || "https://github.com/HARDIK-WEB-OSS/outreach";
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (DEMO) {
+    const { demoRequest } = await import("./demo");
+    return demoRequest(method, path, body) as Promise<T>;
+  }
   const init: RequestInit = { method, credentials: "same-origin", headers: { "X-Hunt": "1" } };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) {
@@ -81,6 +89,9 @@ export const api = {
   login: (email: string, password: string) => req<{ user: Account }>("POST", "/api/login", { email, password }),
   logout: () => req("POST", "/api/logout"),
   deleteAccount: (password: string) => req("POST", "/api/account/delete", { password }),
+  changePassword: (current: string, next: string) => req("POST", "/api/password/change", { current, new: next }),
+  forgotPassword: (email: string) => req<{ message: string }>("POST", "/api/password/forgot", { email }),
+  resetPassword: (token: string, password: string) => req<{ user: Account }>("POST", "/api/password/reset", { token, password }),
 
   putProfile: (p: Profile) => req<Account>("PUT", "/api/profile", p),
   putSecret: (n: SecretName, value: string) => req<Account>("PUT", `/api/secrets/${n}`, { value }),
