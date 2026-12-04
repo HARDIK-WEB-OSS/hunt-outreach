@@ -1,11 +1,16 @@
 pyyaml
-anthropic>=2.14
 requests
 beautifulsoup4
 pypdf
-flask
 python-dotenv
-streamlit>=1.40
 httpx
-pandas
 pymupdf
+fastapi
+uvicorn[standard]
+python-multipart
+rapidfuzz
+bcrypt
+cryptography
+playwright
+# only for the old command-line pipeline (hunt.py, ai.mode: api)
+anthropic>=2.14

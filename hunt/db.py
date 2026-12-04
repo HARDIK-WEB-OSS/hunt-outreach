@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import date, datetime
 
-from .config import DATA
+from .config import user_dir
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs(
@@ -34,14 +34,14 @@ CREATE TABLE IF NOT EXISTS api_usage(month TEXT, api TEXT, n INTEGER, PRIMARY KE
 NEW_JOB_COLS = [("role_type", "TEXT"), ("senior", "INTEGER DEFAULT 0"), ("region", "TEXT"), ("remote", "INTEGER DEFAULT 0"),
                 ("rel", "INTEGER"), ("hits", "TEXT"), ("applied_at", "TEXT"), ("hidden", "INTEGER DEFAULT 0"),
                 ("apply_url", "TEXT")]
-_migrated = False
+_migrated: set[str] = set()
 
 
 def connect():
-    global _migrated
-    con = sqlite3.connect(DATA / "hunt.db", timeout=30)
+    path = str(user_dir() / "hunt.db")  # one database per user: their jobs, contacts, drafts, sent log, warmup
+    con = sqlite3.connect(path, timeout=30)
     con.row_factory = sqlite3.Row
-    if not _migrated:
+    if path not in _migrated:
         con.executescript(SCHEMA)
         have = {r["name"] for r in con.execute("PRAGMA table_info(jobs)")}
         for col, typ in NEW_JOB_COLS:
@@ -50,7 +50,7 @@ def connect():
         con.execute("CREATE INDEX IF NOT EXISTS jobs_rel ON jobs(rel)")
         con.execute("CREATE INDEX IF NOT EXISTS jobs_found ON jobs(found_at)")
         con.commit()
-        _migrated = True
+        _migrated.add(path)
     return con
 
 

@@ -1,35 +1,42 @@
-"""Write cold emails (Groq -> local Ollama -> template) and queue approved ones for hunt/mailer.py."""
+"""Unique Groq drafts per job: cold email (startups) or referral message (big companies). Queue approved emails."""
 import csv
 import hashlib
-import json
-import os
 import re
 
-import httpx
 from rapidfuzz import fuzz
 
+from groqllm import GroqError, chat_json
 from hunt import db, writer
-from hunt.config import ROOT, settings
-from jobs import find_email, resume_terms
+from hunt.config import settings, user_dir
 
 BANNED = writer.BANNED + ["hope this finds you", "i hope you", "excited", "thrilled", "perfect fit", "rockstar"]
 GENERIC = {"jobs", "careers", "career", "hiring", "hr", "hello", "hi", "info", "team", "recruiting", "talent", "apply",
            "contact", "people", "work", "join", "founders", "founder", "admin", "eng", "engineering"}
 NUM = re.compile(r"\d+(?:[.,]\d+)?%?")
 COMMON = set("i i'm i've i'd my your you we our the a an this that it its as at in on for to of and or with would could "
-             "thanks hi hello happy glad quick chat minutes minute team role post posting job opening could would "
-             "is are be if open there".split())
+             "thanks hi hello happy glad quick chat minutes minute team role post posting job opening is are be if "
+             "open there referral refer".split())
 
-SYSTEM = """You help a student/early-career candidate write a short cold email to a company that posted a job.
+EMAIL_SYSTEM = """You help a student/early-career candidate write a short cold email to a startup that posted a job.
 Return JSON with exactly these keys:
 "subject": under 60 characters, names the role, no "Re:".
 "jd_quote": 8-25 words copied EXACTLY from the job description, about what the team builds or needs.
 "hook": one sentence to the reader about that quote only (e.g. "Your post says the team is building ...").
-"resume_quote": one line copied EXACTLY from the resume: the bullet with the most relevant project result and its metric.
-"project": one or two first-person sentences about that same bullet, naming the project. Use only facts and numbers in resume_quote.
+"resume_quote": one line copied EXACTLY from the resume: the result most relevant to THIS job, with its metric.
+"project": one or two first-person sentences about that same line, naming the project. Use only facts and numbers in resume_quote.
 "ask": one sentence on fit, then ask for a 15-minute chat or for the right person to talk to.
-Never invent anything. Never say the company built the candidate's project. No "excited", "passionate", "leverage",
-"I hope", flattery or bullet points. Together hook + project + ask must be under 95 words."""
+Write for this specific job; pick the resume line that best matches its description. Never invent anything.
+Never say the company built the candidate's project. No "excited", "passionate", "leverage", "I hope", flattery or
+bullet points. hook + project + ask together must be under 95 words."""
+
+REFERRAL_SYSTEM = """You help a student/early-career candidate ask an employee of a large company for a referral, as a
+LinkedIn message. Return JSON with exactly these keys:
+"jd_quote": 8-25 words copied EXACTLY from the job description that show what the role needs.
+"resume_quote": one line copied EXACTLY from the resume that best matches that need, with its metric.
+"message": the LinkedIn message, under 90 words, starting "Hi {first_name}," (keep that placeholder). Name the role and
+its job ID or title, give the one matching result from resume_quote (only its facts and numbers), and ask whether they
+would be open to referring the candidate or pointing them to the right recruiter. Plain, polite, no flattery,
+no "excited", "passionate", "I hope". Never invent anything."""
 
 
 def _norm(t: str) -> str:
@@ -59,142 +66,143 @@ def problems(body: str, subject: str, job: dict, resume: str) -> list[str]:
     issues += [f"number {n} not in resume or job post" for n in set(NUM.findall(plain)) if n.lower() not in source]
     if "..." in body or "…" in body:
         issues.append("unfinished sentence (...)")
-    if not body.startswith("Hi "):
-        issues.append("missing greeting")
-    if not subject or subject.lower().startswith(("re:", "hi ")) or len(subject) > 70:
-        issues.append("bad subject")
     return issues
 
 
-def verify(out: dict, job: dict, resume: str) -> list[str]:
+def _quotes_ok(out: dict, job: dict, resume: str, texts: list[str]) -> list[str]:
     jd, rs = _norm(job["description"]), _norm(resume)
     jdq, rq = _norm(str(out.get("jd_quote", ""))), _norm(str(out.get("resume_quote", "")))
-    hook, proj, ask = (str(out.get(k, "")) for k in ("hook", "project", "ask"))
     issues = []
     if len(jdq) < 20 or fuzz.partial_ratio(jdq, jd) < 90:
         issues.append("jd_quote is not copied from the job description")
     if len(rq) < 20 or fuzz.partial_ratio(rq, rs) < 90:
         issues.append("resume_quote is not copied from the resume")
-    if extra := set(NUM.findall(proj)) - set(NUM.findall(rq)):
-        issues.append(f"project uses numbers not in resume_quote: {', '.join(extra)}")
-    if set(NUM.findall(hook)) - set(NUM.findall(jd)):
-        issues.append("hook uses numbers not in the job description")
-    jd_side = _norm(f"{job['description']} {job['title']} {job['company']}")
-    if bad := [w for w in _caps(hook) if w not in jd_side]:
-        issues.append(f"hook names things not in the job post: {', '.join(bad)}")
-    if bad := [w for w in _caps(proj + " " + ask) if w not in jd_side + " " + rs]:
-        issues.append(f"names not in resume or job post: {', '.join(bad)}")
+    allowed = _norm(f"{job['description']} {job['title']} {job['company']}") + " " + rs
+    if bad := [w for w in _caps(" ".join(texts)) if w not in allowed and w != "{first_name}"]:
+        issues.append(f"names not in resume or job post: {', '.join(sorted(bad))}")
     return issues
 
 
-def _prompt(job: dict, resume: str, issues: list[str], n: int) -> str:
+def _prompt(job: dict, resume: str, issues: list[str]) -> str:
     fix = f"\nYour previous answer had these problems, fix them: {'; '.join(issues)}" if issues else ""
-    return (f"CANDIDATE RESUME:\n{resume[:n]}\n\nJOB: {job['title']} at {job['company']} ({job['location']})\n"
-            f"JOB DESCRIPTION:\n{job['description'][:n]}{fix}")
+    return (f"CANDIDATE RESUME:\n{resume[:4000]}\n\nJOB: {job['title']} at {job['company']} ({job['location']})\n"
+            f"JOB DESCRIPTION:\n{job['description'][:4500]}{fix}")
 
 
-def _groq(prompt: str) -> dict | None:
-    key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not key:
-        return None
-    for model in settings().get("llm", {}).get("groq_models", []):
-        try:
-            r = httpx.post("https://api.groq.com/openai/v1/chat/completions", timeout=60,
-                           headers={"Authorization": f"Bearer {key}"},
-                           json={"model": model, "temperature": 0.3, "response_format": {"type": "json_object"},
-                                 "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]})
-            r.raise_for_status()
-            return json.loads(r.json()["choices"][0]["message"]["content"]) | {"provider": f"groq:{model}"}
-        except (httpx.HTTPError, KeyError, ValueError):
-            continue
-    return None
-
-
-def _ollama(prompt: str) -> dict | None:
-    model = settings().get("llm", {}).get("ollama_model")
-    if not model:
-        return None
-    try:
-        r = httpx.post("http://127.0.0.1:11434/api/chat", timeout=120, json={
-            "model": model, "stream": False, "format": "json", "keep_alive": "10m",
-            "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 400},
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]})
-        r.raise_for_status()
-        return json.loads(r.json()["message"]["content"]) | {"provider": f"ollama:{model}"}
-    except (httpx.HTTPError, KeyError, ValueError):
-        return None
-
-
-def _best(lines: list[str], terms: set[str], need_digit=False) -> str:
-    pool = [l for l in lines if 6 <= len(l.split()) <= 45 and (not need_digit or re.search(r"\d", l))]
-    return max(pool, key=lambda l: len(set(re.findall(r"[a-z0-9+#.\-]+", l.lower())) & terms), default="")
-
-
-def template(job: dict, resume: str, hello: str) -> dict:
-    raw = (ROOT / "templates" / "initial.txt").read_text(encoding="utf-8")
-    subj_line, _, body = raw.partition("\n\n")
-    jd_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", job["description"]) if s.strip()]
-    bullets = [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n\s*[•\-–*●▪]\s*", "\n" + resume)]
-    jd_line = _best(jd_sents, set(resume_terms(resume, 60))).rstrip(".") or job["title"]
-    proj = _best(bullets, set(resume_terms(job["description"], 60)), need_digit=True)
-    project_line = f"Most relevant from my work: {proj[0].lower() + proj[1:].rstrip('.')}." if proj else ""
-    f = dict(title=job["title"], company=job["company"], greeting=hello, jd_line=jd_line, project_line=project_line)
-    body = re.sub(r"\n{3,}", "\n\n", body.format(**f)).strip()
-    return {"subject": subj_line.replace("Subject:", "").strip().format(**f)[:70], "body": body,
-            "provider": "template", "evidence": [("Job post", jd_line), ("Resume", proj)]}
-
-
-def draft(job: dict, resume: str) -> dict:
-    hello = greeting(job.get("email", ""), job["company"])
+def draft_email(job: dict, resume: str, email: str) -> dict:
+    hello = greeting(email, job["company"])
     issues: list[str] = []
-    for call, n, tries in ((_groq, 3500, 2), (_ollama, 1800, 3)):
-        for _ in range(tries):
-            out = call(_prompt(job, resume, issues, n))
-            if not out:
-                break
-            parts = [str(out.get(k, "")).strip() for k in ("hook", "project", "ask")]
-            body = f"Hi {hello},\n\n" + "\n\n".join(parts) + "\n\nThanks,"
-            subject = str(out.get("subject", "")).strip()
-            issues = verify(out, job, resume) + problems(body, subject, job, resume)
-            if not issues:
-                return {"subject": subject, "body": body, "provider": out["provider"], "issues": [],
-                        "evidence": [("Job post", out["jd_quote"]), ("Resume", out["resume_quote"])]}
-    t = template(job, resume, hello)
-    return t | {"issues": problems(t["body"], t["subject"], job, resume), "llm_issues": issues}
+    for _ in range(2):
+        out, model = chat_json(EMAIL_SYSTEM, _prompt(job, resume, issues))
+        hook, proj, ask = (str(out.get(k, "")).strip() for k in ("hook", "project", "ask"))
+        body = f"Hi {hello},\n\n{hook}\n\n{proj}\n\n{ask}\n\nThanks,"
+        subject = str(out.get("subject", "")).strip()[:70]
+        issues = _quotes_ok(out, job, resume, [hook, proj, ask]) + problems(body, subject, job, resume)
+        if set(NUM.findall(proj)) - set(NUM.findall(str(out.get("resume_quote", "")))):
+            issues.append("project uses numbers not in resume_quote")
+        if not issues:
+            break
+    return {"kind": "email", "subject": subject, "body": body, "issues": issues, "model": model,
+            "evidence": [("Job post", out.get("jd_quote", "")), ("Resume", out.get("resume_quote", ""))]}
+
+
+def draft_referral(job: dict, resume: str) -> dict:
+    issues: list[str] = []
+    for _ in range(2):
+        out, model = chat_json(REFERRAL_SYSTEM, _prompt(job, resume, issues))
+        msg = str(out.get("message", "")).strip()
+        issues = _quotes_ok(out, job, resume, [msg]) + problems(msg, "x", job, resume)
+        if not msg.startswith("Hi {first_name}"):
+            issues.append('message must start with "Hi {first_name},"')
+        if not issues:
+            break
+    return {"kind": "referral", "body": msg, "issues": issues, "model": model,
+            "evidence": [("Job post", out.get("jd_quote", "")), ("Resume", out.get("resume_quote", ""))]}
+
+
+def draft(job: dict, resume: str, big: bool) -> dict:
+    """One unique draft for this job. Errors are returned, never replaced by a template."""
+    from finder import find_contact
+    try:
+        if big:
+            return draft_referral(job, resume)
+        email, src = job.get("email", ""), "the job post" if job.get("email") else ""
+        if not email:
+            email, src = find_contact(job)
+            if not email:
+                return {"kind": "email", "error": f"No published contact: {src}. Apply via the link instead."}
+        return draft_email(job, resume, email) | {"to": email, "to_source": src}
+    except GroqError as e:
+        return {"kind": "referral" if big else "email", "error": f"Groq failed: {e}"}
+
+
+def job_key(j: dict) -> str:
+    return "ui-" + hashlib.md5(j["url"].encode()).hexdigest()[:16]
+
+
+def _save_job(con, j: dict) -> str:
+    jid = job_key(j)
+    con.execute("INSERT OR IGNORE INTO jobs(id, source, company, title, location, url, description, found_at, status, "
+                "score) VALUES(?,?,?,?,?,?,?,?,?,?)", (jid, j["source"], j["company"], j["title"], j["location"],
+                j["url"], j["description"][:20000], db.now(), "matched", j.get("score")))
+    return jid
+
+
+def mark_applied(items: list[dict]) -> None:
+    con = db.connect()
+    for j in items:
+        con.execute("UPDATE jobs SET applied=1, applied_at=? WHERE id=?", (db.now(), _save_job(con, j)))
+    con.commit()
+
+
+def applied_keys() -> set[str]:
+    return {r[0] for r in db.connect().execute("SELECT id FROM jobs WHERE applied=1 AND id LIKE 'ui-%'")}
+
+
+def history() -> list[dict]:
+    return [dict(r) for r in db.connect().execute(
+        "SELECT d.status, d.sent_at, c.email, c.company, d.subject, d.replied, d.bounced, d.error FROM drafts d "
+        "JOIN contacts c ON c.id=d.contact_id WHERE d.kind='dashboard' ORDER BY d.id DESC LIMIT 200")]
+
+
+def draft_to(job: dict, resume: str, email: str, src: str) -> dict:
+    try:
+        return draft_email(job, resume, email) | {"to": email, "to_source": src}
+    except GroqError as e:
+        return {"kind": "email", "error": f"Groq failed: {e}"}
 
 
 def queue(items: list[dict]) -> tuple[int, list[str]]:
-    """Insert approved drafts into hunt.db as status=approved. Only emails published in the job post are allowed."""
+    """Insert approved email drafts into hunt.db as status=approved. Only published addresses are accepted."""
     con = db.connect()
     s = settings()
     done, skipped = 0, []
-    log = ROOT / "contacts.csv"
+    log = user_dir() / "contacts.csv"
     new = not log.exists()
     with open(log, "a", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         if new:
-            w.writerow(["queued_at", "email", "company", "title", "job_url", "subject", "body"])
+            w.writerow(["queued_at", "email", "email_source", "company", "title", "job_url", "subject", "body"])
         for it in items:
-            j, email = it["job"], it["job"]["email"].lower()
-            if not email or find_email(j["description"], j["source"]) != email:
-                skipped.append(f"{email or '(none)'}: not published in the post")
+            j, email = it["job"], (it.get("to") or "").lower()
+            if not email or not it.get("to_source"):
+                skipped.append(f"{j['company']}: no published email")
                 continue
             if con.execute("SELECT 1 FROM optout WHERE email=?", (email,)).fetchone() or con.execute(
                     "SELECT 1 FROM drafts d JOIN contacts c ON c.id=d.contact_id WHERE c.email=? AND d.status IN "
                     "('approved','sent')", (email,)).fetchone():
                 skipped.append(f"{email}: already queued, sent or opted out")
                 continue
-            jid = "ui-" + hashlib.md5(j["url"].encode()).hexdigest()[:16]
-            con.execute("INSERT OR IGNORE INTO jobs(id, source, company, title, location, url, description, found_at, "
-                        "status, score) VALUES(?,?,?,?,?,?,?,?,?,?)", (jid, j["source"], j["company"], j["title"],
-                        j["location"], j["url"], j["description"][:20000], db.now(), "matched", j.get("score")))
+            jid = _save_job(con, j)
             con.execute("INSERT OR IGNORE INTO contacts(company, name, email, kind, source, verified, added_at) "
-                        "VALUES(?,?,?,?,?,?,?)", (j["company"], "", email, "hiring", "job-post", "published", db.now()))
+                        "VALUES(?,?,?,?,?,?,?)", (j["company"], "", email, "hiring", it["to_source"][:200],
+                                                  "entered" if it["to_source"] == "entered by you" else "published",
+                                                  db.now()))
             cid = con.execute("SELECT id FROM contacts WHERE email=?", (email,)).fetchone()["id"]
             body = it["body"].strip() + "\n\n" + writer.footer(s)
             con.execute("INSERT INTO drafts(job_id, contact_id, kind, subject, body, status, created_at) "
                         "VALUES(?,?,?,?,?,'approved',?)", (jid, cid, "dashboard", it["subject"], body, db.now()))
-            w.writerow([db.now(), email, j["company"], j["title"], j["url"], it["subject"], body])
+            w.writerow([db.now(), email, it["to_source"], j["company"], j["title"], j["url"], it["subject"], body])
             done += 1
     con.commit()
     return done, skipped

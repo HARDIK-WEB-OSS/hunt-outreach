@@ -1,21 +1,18 @@
+# App-wide defaults only. No personal data here: each user's name, Gmail, links and keys are entered in the app
+# (setup wizard / Settings) and stored per user, keys encrypted. The fields below are only used by the old
+# command-line pipeline (hunt.py) and are intentionally empty.
 me:
-  name: "Hardik Agarwal"
-  gmail: "agarwalhardik549@gmail.com"          # <-- the Gmail you send from (needs 2FA + an App Password in .env)
-  college: "VIT Bhopal (B.Tech CSE, 2028)"
-  github: "https://github.com/HARDIK-WEB-OSS"
-  linkedin: "https://www.linkedin.com/in/hardik-agarwal-578238333"
-  resume_pdf: "resume.pdf"                # put the file next to hunt.py; used to build your profile
-  resume_url: ""                          # <-- public link to the PDF (Google Drive "anyone with link"); goes in every email footer
-  # Anything not on the resume that should inform matching and emails:
-  extra_context: |
-    LexAgent: a 6-agent legal contract pipeline (legal-BERT, CUAD, ChromaDB) at 94.4% clause accuracy / 92.6% macro F1,
-    with an offline eval framework against a regex baseline.
-    Codebase Onboarding Agent: CodeBERT + AST dual-layer retrieval agent (ChromaDB, FastAPI), 80% retrieval precision,
-    0.56s latency, live on HuggingFace Spaces.
-    EvalCI: prompt-regression CI tool (GitHub Actions, LLM-as-judge, semantic scoring), zero false positives across pipeline versions.
+  name: ""
+  gmail: ""
+  college: ""
+  github: ""
+  linkedin: ""
+  resume_pdf: "resume.pdf"
+  resume_url: ""
+  extra_context: ""
 
 search:
-  goal: "AI/ML, NLP, LLM, or data-science internship (or new-grad role) in India or remote, for a B.Tech CSE student graduating in 2028"
+  goal: ""                               # command-line pipeline only
   country: in
   # Queries sent to JSearch (Google Jobs: LinkedIn, Naukri, Indeed, Glassdoor...) and Adzuna. Each query = 1 request/day.
   queries:
@@ -75,9 +72,9 @@ models:                                   # used only when ai.mode is api
   matcher: claude-opus-5-5
   research: claude-opus-5-5
 
-# Dashboard (app.py) email drafting: Groq free tier first (GROQ_API_KEY in .env, optional),
-# then local Ollama, then templates/initial.txt. Model names live here, not in code.
+# Drafting models. Groq is required (each user's own key); Gemini is used only if Groq fails and the user added a
+# Gemini key. The model that wrote each draft is shown next to it. Never a template fallback.
 llm:
-  groq_models: [llama-3.3-70b-versatile, openai/gpt-oss-120b]
-  ollama_model: qwen2.5:3b
+  groq_models: [openai/gpt-oss-120b, openai/gpt-oss-20b]
+  gemini_model: gemini-2.5-flash
   max_words: 120

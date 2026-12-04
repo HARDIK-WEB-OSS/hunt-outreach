@@ -48,8 +48,8 @@ BANNED = ["hope this email finds", "i am writing to", "passionate", "leverage", 
 
 
 def footer(s):
-    m = s["me"]
-    lines = ["--", f"{m['name']} | {m['college']}"]
+    m = s.get("me") or {}
+    lines = ["--", " | ".join(x for x in (m.get("name", ""), m.get("college", "")) if x)]
     links = [f"Resume: {m['resume_url']}" if m.get("resume_url") else "",
              f"GitHub: {m['github']}" if m.get("github") else "",
              f"LinkedIn: {m['linkedin']}" if m.get("linkedin") else ""]

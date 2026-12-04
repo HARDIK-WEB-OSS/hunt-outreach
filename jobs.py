@@ -1,7 +1,6 @@
 """Fetch, normalize, filter and score jobs from free sources. Reuses the source adapters in hunt/."""
 import hashlib
 import json
-import os
 import re
 import time
 from collections import Counter
@@ -12,7 +11,8 @@ from urllib.parse import quote_plus
 import requests
 
 from hunt import feeds
-from hunt.config import DATA, companies
+from hunt.config import DATA, companies, env
+from userctx import submit
 
 
 ROLES = ["Internship", "Full-time", "Part-time", "Contract"]
@@ -179,7 +179,7 @@ def _hn(q, locs):
 
 
 def _adzuna(q, locs):
-    app_id, key = os.environ.get("ADZUNA_APP_ID", "").strip(), os.environ.get("ADZUNA_APP_KEY", "").strip()
+    app_id, key = env("ADZUNA_APP_ID"), env("ADZUNA_APP_KEY")
     if not (app_id and key):
         return []
     out = []
@@ -239,7 +239,8 @@ ATS = {"greenhouse": _gh, "lever": _lever, "ashby": _ashby, "workable": _workabl
 def _board_jobs(lst: list[dict]) -> list[dict]:
     def one(c):
         try:
-            return [dict(j, company=c["name"]) for j in ATS[c["ats"]](c["slug"])]
+            return [dict(j, company=c["name"], website=c.get("website") or c.get("domain") or "")
+                    for j in ATS[c["ats"]](c["slug"])]
         except Exception:
             return None
 
@@ -354,7 +355,8 @@ def _norm(j: dict, source: str) -> dict:
     desc = j.get("description") or ""
     return dict(title=(j.get("title") or "").strip(), company=(j.get("company") or "").strip(), location=loc,
                 mode=mode, url=j.get("url") or "", description=desc, email=find_email(desc, source), source=source,
-                type_hint=(j.get("type_hint") or "").lower(), posted_at=str(j.get("posted_at") or "")[:10])
+                type_hint=(j.get("type_hint") or "").lower(), posted_at=str(j.get("posted_at") or "")[:10],
+                website=j.get("website") or "")
 
 
 def raw_jobs(q: str, locs: list[str], progress=None, intern=False) -> tuple[list[dict], dict[str, str]]:
@@ -367,7 +369,7 @@ def raw_jobs(q: str, locs: list[str], progress=None, intern=False) -> tuple[list
         return [_norm(j, name) for j in SOURCES[name](qs, locs)], time.time() - t
 
     with ThreadPoolExecutor(max_workers=len(SOURCES)) as ex:
-        futs = {ex.submit(run, n): n for n in SOURCES}
+        futs = {submit(ex, run, n): n for n in SOURCES}
         for i, f in enumerate(as_completed(futs), 1):
             name = futs[f]
             try:
@@ -453,7 +455,8 @@ def score(j: dict, terms: list[str], kws: list[str]) -> int:
 
 
 def fetch(roles: list[str], locations: list[str], mode: str, keywords: str, resume: str = "",
-          progress=None, only_eligible=False, home="India") -> tuple[list[dict], dict[str, str]]:
+          progress=None, only_eligible=False, home="India", profile: dict | None = None,
+          rejected: list | None = None) -> tuple[list[dict], dict[str, str]]:
     kws = []
     for k in (k.strip().lower() for k in keywords.split(",") if k.strip()):
         if re.search(r"\bintern(ship)?s?\b", k):
@@ -466,7 +469,10 @@ def fetch(roles: list[str], locations: list[str], mode: str, keywords: str, resu
             kws.append(k)
     raw, status = raw_jobs(kws[0] if kws else "software engineer", locations, progress,
                            intern="Internship" in roles)
-    terms = resume_terms(resume)
+    from candidate import ineligible
+    terms = resume_terms(resume) + [s.lower() for s in (profile or {}).get("skills", [])[:20]]
+    terms = list(dict.fromkeys(terms))
+    per_company = Counter(re.sub(r"\W", "", j["company"].lower()) for j in raw)
     seen, out = set(), []
     hidden = Counter()
     checks = (("role", lambda j: role_ok(j, roles)), ("location", lambda j: location_ok(j, locations)),
@@ -481,11 +487,20 @@ def fetch(roles: list[str], locations: list[str], mode: str, keywords: str, resu
         if failed:
             hidden[failed] += 1
             continue
+        why = ineligible(j, profile) if profile else None
+        if why:
+            hidden[f"not eligible: {why}"] += 1
+            if rejected is not None:
+                rejected.append({k: j[k] for k in ("title", "company", "location", "url")} | {"reason": why})
+            continue
         el = eligibility(j, home)
         if only_eligible and el.startswith("Locked"):
             hidden["US/EU-only"] += 1
+            if rejected is not None:
+                rejected.append({k: j[k] for k in ("title", "company", "location", "url")} | {"reason": "US/EU-only"})
             continue
-        out.append({**j, "score": score(j, terms, kws), "eligibility": el})
+        out.append({**j, "score": score(j, terms, kws), "eligibility": el,
+                    "company_jobs": per_company[k[0]]})
     out.sort(key=lambda j: (j["eligibility"].startswith("Locked"), -j["score"], not j["email"]))
     status["total"] = f"{len(raw)} fetched, {len(out)} shown"
     status["hidden"] = ", ".join(f"{n} {k}" for k, n in hidden.items()) or "none"

@@ -1,0 +1,13 @@
+.env
+.venv
+data
+resume.pdf
+contacts.csv
+**/node_modules
+frontend/dist
+legacy
+hunt-dashboard-source
+.claude
+__pycache__
+*.pyc
+.git

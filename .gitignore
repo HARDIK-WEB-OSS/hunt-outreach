@@ -1,3 +1,4 @@
+# secrets and personal data
 .env
 resume.pdf
 data/
@@ -5,8 +6,13 @@ contacts.csv
 sent.db
 .claude/settings.local.json
 
+# python
 .venv/
 __pycache__/
 *.pyc
 
-.claude\skills\hunt
+# frontend: dist is committed so users can run with Python only
+frontend/node_modules/
+legacy/web/node_modules/
+legacy/web/dist/
+hunt-dashboard-source/**/node_modules/

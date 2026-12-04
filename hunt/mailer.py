@@ -23,7 +23,7 @@ def todays_cap(con, s):
     return min(w["daily_cap"], w["warmup_start"] + days * w["warmup_step"])
 
 
-def send(dry_run=False, limit=None):
+def send(dry_run=False, limit=None, log=print, stop=lambda: False):
     s = settings()
     con = db.connect()
     user = s["me"]["gmail"]
@@ -40,7 +40,7 @@ def send(dry_run=False, limit=None):
     rows = [r for r in rows if not (r["parent_id"] and con.execute(
         "SELECT 1 FROM drafts WHERE id=? AND (replied=1 OR bounced=1)", (r["parent_id"],)).fetchone())]
     rows = rows[:budget]
-    print(f"send: cap today={budget + sent_today}, already sent={sent_today}, sending now={len(rows)}")
+    log(f"send: cap today={budget + sent_today}, already sent={sent_today}, sending now={len(rows)}")
     if not rows:
         return
 
@@ -50,8 +50,11 @@ def send(dry_run=False, limit=None):
         server.login(user, pw)
     dmin, dmax = s["sending"]["delay_seconds"]
     for i, r in enumerate(rows, 1):
+        if stop():
+            log("stopped by you")
+            break
         msg = EmailMessage()
-        msg["From"] = f'{s["me"]["name"]} <{user}>'
+        msg["From"] = f'{s["me"].get("name") or user} <{user}>'
         msg["To"] = r["email"]
         msg["Subject"] = r["subject"]
         msg["Date"] = formatdate(localtime=True)
@@ -62,22 +65,24 @@ def send(dry_run=False, limit=None):
             msg["References"] = r["parent_mid"]
         msg.set_content(r["body"])
         if dry_run:
-            print(f"--- [{i}] To: {r['email']} | {r['subject']}\n{r['body']}\n")
+            log(f"--- [{i}] To: {r['email']} | {r['subject']}\n{r['body']}\n")
             continue
         try:
             server.send_message(msg)
             con.execute("UPDATE drafts SET status='sent', sent_at=?, message_id=? WHERE id=?", (db.now(), mid, r["id"]))
             con.commit()
-            print(f"  [{i}/{len(rows)}] sent -> {r['email']} ({r['company']})")
+            log(f"  [{i}/{len(rows)}] sent -> {r['email']} ({r['company']})")
         except smtplib.SMTPRecipientsRefused as e:
             con.execute("UPDATE drafts SET status='failed', bounced=1, error=? WHERE id=?", (str(e)[:300], r["id"]))
             con.execute("UPDATE contacts SET verified='invalid' WHERE email=?", (r["email"],))
             con.commit()
         except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused, smtplib.SMTPAuthenticationError) as e:
-            print("STOP: Gmail rejected sending - stop for today and check the account:", e)
+            log("STOP: Gmail rejected sending - stop for today and check the account:", e)
             break
         if i < len(rows):
-            time.sleep(random.uniform(dmin, dmax))
+            wait = time.time() + random.uniform(dmin, dmax)
+            while time.time() < wait and not stop():
+                time.sleep(1)
     if server:
         server.quit()
 
@@ -86,14 +91,14 @@ def _addr(h):
     return parseaddr(h or "")[1].lower()
 
 
-def sync():
+def sync(log=print):
     """Mark replies, unsubscribes and bounces from the Gmail inbox."""
     s = settings()
     con = db.connect()
     pw = env("GMAIL_APP_PASSWORD", required=True)
     first = con.execute("SELECT MIN(sent_at) FROM drafts WHERE status='sent'").fetchone()[0]
     if not first:
-        print("sync: nothing sent yet")
+        log("sync: nothing sent yet")
         return
     since = (datetime.fromisoformat(first) - timedelta(days=1)).strftime("%d-%b-%Y")
     sent = {r["email"]: r for r in con.execute(
@@ -136,4 +141,4 @@ def sync():
                 unsubs += 1
     con.commit()
     imap.logout()
-    print(f"sync: {replies} replies, {bounces} bounces, {unsubs} unsubscribes recorded")
+    log(f"sync: {replies} replies, {bounces} bounces, {unsubs} unsubscribes recorded")
