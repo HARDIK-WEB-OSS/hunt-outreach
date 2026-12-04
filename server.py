@@ -34,7 +34,7 @@ from userctx import CURRENT, User, submit
 
 MODE = (os.environ.get("APP_MODE") or "local").strip().lower()          # local | hosted
 HOST = os.environ.get("HOST") or ("0.0.0.0" if MODE == "hosted" else "127.0.0.1")
-PORT = int(os.environ.get("PORT") or 8000)
+PORT = int(os.environ.get("PORT") or 8765)
 ALLOW_SIGNUP = (os.environ.get("ALLOW_SIGNUP") or "true").lower() != "false"
 COOKIE_SECURE = (os.environ.get("COOKIE_SECURE") or ("true" if MODE == "hosted" else "false")).lower() == "true"
 DIST = Path(os.environ.get("UI_DIR") or ROOT / "frontend" / "dist")

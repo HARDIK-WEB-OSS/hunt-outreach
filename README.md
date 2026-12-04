@@ -52,7 +52,7 @@ cd outreach
 chmod +x run.sh && ./run.sh
 ```
 
-**3. Open** http://127.0.0.1:8000 (it opens automatically) and **create an account**.
+**3. Open** http://127.0.0.1:8765 (it opens automatically) and **create an account**.
 
 **4. Follow the setup wizard:**
 
@@ -109,7 +109,7 @@ echo "APP_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
 docker compose up -d --build
 ```
 
-Open `http://<server>:8000` and put HTTPS in front of it. After creating your account, set `ALLOW_SIGNUP=false` in `.env` to close sign-ups. In hosted mode, Auto-fill is replaced by **Open apply page**.
+Open `http://<server>:8765` and put HTTPS in front of it. After creating your account, set `ALLOW_SIGNUP=false` in `.env` to close sign-ups. In hosted mode, Auto-fill is replaced by **Open apply page**.
 
 ## 🛡️ Safety rules
 
@@ -134,7 +134,7 @@ flowchart TD
 |---|---|---|
 | `APP_SECRET` | created by `run.bat` / `run.sh` | Encrypts saved keys. **Keep it.** If it changes, users must re-enter their keys |
 | `APP_MODE` | `local` | `hosted` for servers |
-| `PORT` | `8000` | Port to listen on |
+| `PORT` | `8765` | Port to listen on |
 | `ALLOW_SIGNUP` | `true` | `false` closes registration |
 
 ## 🧑‍💻 Changing the UI
