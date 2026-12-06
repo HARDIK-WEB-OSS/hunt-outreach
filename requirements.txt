@@ -1,5 +1,4 @@
 pyyaml
-requests
 beautifulsoup4
 pypdf
 python-dotenv
@@ -12,5 +11,5 @@ rapidfuzz
 bcrypt
 cryptography
 playwright
-# only for the old command-line pipeline (hunt.py, ai.mode: api)
-anthropic>=2.14
+ddgs
+dnspython

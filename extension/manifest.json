@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Hunt",
+  "version": "1.0.0",
+  "description": "Save the person or company on the page you are looking at to your Hunt outreach list. Only runs when you click it.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Save to Hunt",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
+}

@@ -18,9 +18,10 @@ from userctx import User
 DB = DATA / "app.db"
 USERS = DATA / "users"
 SESSION_DAYS = 14
-PROFILE_FIELDS = ("name", "gmail", "phone", "linkedin", "github", "college", "grad_year", "resume_url")
-SECRET_FIELDS = ("GMAIL_APP_PASSWORD", "GROQ_API_KEY", "GEMINI_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY",
-                 "GITHUB_TOKEN", "HUNTER_API_KEY", "TAVILY_API_KEY", "SERPAPI_KEY")
+PROFILE_FIELDS = ("name", "gmail", "phone", "linkedin", "github", "website", "college", "degree", "major", "grad_year",
+                  "city", "country", "authorized_countries", "resume_url")
+SECRET_FIELDS = ("GMAIL_APP_PASSWORD", "GROQ_API_KEY", "GEMINI_API_KEY", "TAVILY_API_KEY", "SERPAPI_KEY", "HUNTER_API_KEY",
+                 "ZEROBOUNCE_API_KEY", "GITHUB_TOKEN")
 _lock = threading.Lock()
 _fernet: Fernet | None = None
 

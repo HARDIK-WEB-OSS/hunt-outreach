@@ -16,15 +16,24 @@
 
 ```mermaid
 flowchart LR
-    R[🧾 Resume] --> F[🔎 Find jobs<br/>free sources]
-    F --> M[📊 Rank + hide<br/>ineligible roles]
-    M --> S{🏢 Company}
-    S -- startup --> E[✉️ Cold email<br/>to a published address]
-    S -- big --> L[🔗 Referral message<br/>+ LinkedIn recruiters]
-    M --> A[🪄 Auto-fill application<br/>you click Submit]
-    E --> Y[👀 You approve]
-    Y --> G[📤 Sent from your Gmail<br/>daily cap + delays]
+    X[🧭 X-ray search<br/>109 job sites + any employer's career site] --> I[📥 Inbox<br/>ranked, ineligible hidden with a reason]
+    B[🏢 2,500+ company boards<br/>Greenhouse · Lever · Ashby · Oracle · SmartRecruiters] --> I
+    P[🔗 Pasted links] --> I
+    E[📧 Job-alert emails] --> I
+    I --> A[🤖 Apply bot<br/>fills the form, you review, it submits]
+    A --> F[✉️ Follow-up email<br/>you approve, sent from your Gmail]
+    T[🏷️ Theme search · pasted list · Inbox companies · employer list] --> C[🔎 Company research<br/>its own website, people, addresses]
+    C --> W[✍️ One email per company<br/>quotes checked against their site + your resume]
+    W --> S[🛡️ Spam + address checks] --> G[📤 Gmail, warmup cap, follow-up in thread]
 ```
+
+### ✉️ Cold email (Outreach tab)
+
+1. **Add companies:** a theme ("AI agent startups in Bangalore"), pasted names/websites, the companies in your Inbox, or the 2,500-employer list.
+2. **Research + draft:** for each company Hunt reads its website (robots.txt respected), pulls 3-6 exact quotes about what it builds and wants, scores your fit, finds founders/engineering leads/recruiters (its own team page, LinkedIn profiles that appear in search results, GitHub), and finds addresses (published on its site, Hunter, or guessed from a name + the company's pattern, then verified).
+3. **One email per company:** Groq writes 90-150 words connecting *their* goal to *your* project. It is rejected and rewritten if a company quote isn't on their pages, a resume quote isn't in your resume, a number or name is made up, or it's more than 72% similar to an email you wrote another company.
+4. **Deliverability:** every draft is checked for spam phrases, links, shorteners, capitals, misleading subjects, placeholders, no-reply/role addresses, a missing mail server (MX), past bounces, opt-outs, and a second email to the same company within 30 days. Guessed addresses need your tick unless a verifier confirms them. Sending is plain text from your own Gmail with the warmup cap (8/day, +3/day, max 25) and 90-300 s gaps, and stops by itself if more than 5% of recent emails bounced. **Send test** sends the exact email to any address (e.g. [mail-tester.com](https://www.mail-tester.com)) so you can see where it lands.
+5. **Follow-ups:** after 4 days without a reply, one short follow-up is drafted and sent as a reply in the same thread. Replies, bounces and "unsubscribe" answers are picked up by **Check replies & bounces**.
 
 ## 🚀 Setup (5 minutes)
 
@@ -66,41 +75,92 @@ flowchart LR
     D --> E[📧 Send test email<br/>unlocks sending]
 ```
 
-**5. Click Find jobs.** Then use the buttons on each job card.
+**5. Run an X-ray search or a company-boards search,** then click **Apply** on the jobs you want.
 
 > To stop the app, press `Ctrl+C` or close the window. To start it again, run step 2 again.
 
 ## 🖱️ Using it
 
-| Tab | What you do there |
-|---|---|
-| **Jobs** | Shortlist · find a contact · draft · auto-fill or open the apply page · mark applied · hide |
-| **Drafts** | Edit, check the quoted sources, approve, send |
-| **Applied / Sent** | History, check replies, export CSV |
-| **Hidden** | Jobs you hid, plus jobs you aren't eligible for, with the reason |
-| **Referrals** | People you asked for a referral: status, follow-up reminder after 5 days, and their local working hours |
-| **Settings** | Profile, keys (Replace / Test / Delete), test email, delete account |
+One card fills the screen. **Scroll** (or ↓) for the next one, **swipe right** (or →) to pick it, **swipe left** (or ←) to pass.
+Every swipe can be undone from the message that pops up. **Find** (top right) adds more.
 
-Searching, drafting and sending keep running if you close the tab.
+| Section | Card | Swipe right | Swipe left |
+|---|---|---|---|
+| **Companies** | *To research:* what they do · *Ready to send:* the full email, recipient, address status, spam checks | Research + write the email / **Send** | Skip |
+| **People** | A founder, engineering lead or recruiter, their address and profile | Make them the recipient of that company's email | Pass |
+| **Jobs** | Title, real posting date, location, mode, match | Queue for the apply bot | Hide |
+| **Activity** | Emails (send, replies, bounces, follow-ups) · Apply bot (its questions, CAPTCHAs) · Applications | | |
+| **Settings** | Profile, keys, answer bank, test email, browser extension, delete account | | |
 
-## 🔍 X-ray search
+Searching, applying and sending keep running if you close the tab.
 
-```mermaid
-flowchart LR
-    F[Filters + keywords] --> J[🧭 Job X-ray<br/>80+ boards in sites.yaml]
-    C[Job card] --> P[👥 Find people<br/>recruiters · managers]
-    C --> R[🤝 Find referrers<br/>alumni · diaspora · same role/stack/office · builders]
-    R --> T[📋 Referrals tab<br/>status + follow-up]
-```
+## 🧩 Browser extension and other contact tools (optional)
 
-- **Free mode** opens each Google query in your browser. It's unlimited and needs no key.
-- **Auto mode** runs the searches through Tavily, with SerpApi as a fallback. It shows your remaining quota and caches each query for 6 hours.
-  - Job X-ray makes one search per region group.
-  - Find people makes 2 searches.
-  - Find referrers makes up to 4 searches per company.
-- **The app only uses what search results show** (title, snippet and link). It never opens LinkedIn or any other login-walled page.
-- **Guessed emails** are marked **UNVERIFIED**. They are never part of "Send all", and sending one asks you to confirm.
-- **To change the boards or people sources,** edit `sites.yaml` (grouped by region).
+Hunt finds people and addresses by itself. If you also use other tools, there are two safe ways to bring their results in.
+
+**1. "Save to Hunt" extension (in `extension/`).** On a page **you are already looking at** (a LinkedIn profile, a LinkedIn company
+page, a company website or team page), click it, check the details, **Save**. It reads only that tab, only when you click, and never
+opens or visits pages by itself. Hunt caps saves at **25, 50 or 100 a day** (Settings → Browser extension), so even heavy use looks
+like a person browsing. Hunt then finds and verifies the email address and writes the email.
+
+Install (Chrome, Edge, Brave):
+1. Open `chrome://extensions`, turn on **Developer mode** (top right).
+2. **Load unpacked** → choose the `extension` folder inside this project.
+3. Pin it (puzzle icon → pin **Save to Hunt**).
+4. In Hunt: **Settings → Browser extension → Create token**, copy it.
+5. Click the extension, paste your Hunt address (e.g. `http://127.0.0.1:8765`) and the token, **Connect**.
+
+**2. Import from other tools.** **Find → Import contacts** takes a CSV/TSV export or pasted rows from **Hunter, Apollo, Snov.io,
+Lusha** or a spreadsheet (columns like name, email, company, website, title, email status). Up to **100 rows per import**; addresses
+not marked verified are checked with your Hunter/ZeroBounce keys (10 per import). Invalid ones are dropped.
+
+Which third-party extensions are safe? Ones that work from a **company's website or domain** (Hunter's extension, Snov.io's email
+finder on company sites) are fine. **Avoid** anything that scrolls LinkedIn search results or opens profiles in bulk for you
+(auto-scrapers, "export all" tools, auto-visitors): LinkedIn detects that and restricts accounts, whatever the tool promises.
+
+## 📱 Use it on your phone
+
+Your computer runs Hunt (and the apply bot); your phone is a remote control for it. Searching, research and sending keep running on
+the computer while the phone is locked.
+
+**At home, same Wi-Fi**
+1. In `.env` (in this folder) set `HOST=0.0.0.0`. Optional but recommended: after your account exists, also set `ALLOW_SIGNUP=false`
+   so nobody else on the network can make an account.
+2. Restart `run.bat` / `run.sh`. It prints **`On your phone (same Wi-Fi): http://192.168.x.x:8765`**.
+3. Windows asks to allow Python through the firewall: allow it on **Private networks** only. (If you missed the prompt: Windows
+   Security → Firewall → Allow an app → Python → tick Private.) Your Wi-Fi must be set as a *Private* network.
+4. On the phone open that address and sign in.
+5. Add it to the home screen for an app icon and full screen: **Android Chrome:** ⋮ → *Add to Home screen* (or *Install app*).
+   **iPhone Safari:** Share → *Add to Home Screen*.
+6. Keep the computer awake and on (Hunt keeps it awake while a task runs; set sleep to *Never* while plugged in if you leave it).
+
+The computer's address can change after a restart of the router: give it a fixed IP in your router, or just read the new address
+that `run.bat` prints.
+
+**Away from home: Tailscale (free, private)**
+1. Install [Tailscale](https://tailscale.com/download) on the computer and the phone, sign in with the same account on both.
+2. Keep `HOST=0.0.0.0` in `.env` and restart Hunt.
+3. On the phone open `http://<computer's Tailscale IP>:8765` (shown in the Tailscale app, starts with `100.`).
+   Only your own devices can reach it; nothing is opened to the internet.
+
+Don't forward the port on your router or put Hunt on the public internet from your PC. To host it for real, use Docker with HTTPS
+(below) and `COOKIE_SECURE=true`.
+
+## 🔍 Where jobs come from
+
+- **X-ray search** searches the sites in `sites.yaml`, grouped by the Location filter:
+  - **Startup ATS boards:** Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Teamtailor, BambooHR, Rippling, Keka, Darwinbox and more.
+  - **Big-company career portals** (banks, consulting firms, agencies): Workday, Oracle, Taleo, SuccessFactors, iCIMS, Eightfold, Avature, ADP, UKG and more.
+  - **Any employer's own career site:** searches the whole web minus job boards, and keeps a page only if it carries schema.org `JobPosting` data. That is the markup career sites add for Google for Jobs, so articles and list pages never get in.
+  - **Job boards:** global (LinkedIn, Indeed, Glassdoor…), remote, India (Naukri, Internshala, foundit, Instahyre, Apna…), US/Canada, UK/Europe, Middle East, APAC, LatAm/Africa.
+  - Only single-posting URLs are kept. Every dropped URL is listed in **Raw results** with its reason.
+  - **Engines:** Tavily → SerpApi → a free engine (no key, slower). The first available one wins, and each query is cached for 6 hours. A full Global search uses about 30 Tavily credits.
+- **Company boards** read 2,500+ employers' public job APIs directly: Greenhouse, Lever, Ashby, Oracle Recruiting, SmartRecruiters and Recruitee.
+  - Results are cached for 6 hours, so a search takes seconds once the cache is warm.
+  - Any employer the app sees on one of these systems is added automatically.
+  - Rebuild the list with `python sources.py build-companies`.
+- **Paste job links,** one per line, from any site.
+- **Job-alert emails (IMAP):** only links matching a single-posting pattern are kept. Newsletters and digests are skipped.
 
 ## 🔑 API keys
 
@@ -109,13 +169,13 @@ Each user adds **their own** keys in the app. They are stored encrypted and show
 | Key | Needed | Adds | Get it |
 |---|:-:|---|---|
 | Gmail App Password | ✅ | Sending + reply tracking | [link](https://myaccount.google.com/apppasswords) |
-| Groq | ✅ | Reads your resume, writes drafts | [link](https://console.groq.com/keys) |
+| Groq | ✅ | Reads your resume, writes cover letters, open answers and follow-ups | [link](https://console.groq.com/keys) |
 | Gemini | – | Backup model for drafts | [link](https://aistudio.google.com/apikey) |
-| Adzuna | – | More job listings | [link](https://developer.adzuna.com/signup) |
-| GitHub | – | Company website and email | [link](https://github.com/settings/personal-access-tokens/new) |
-| Hunter | – | Published hiring emails | [link](https://hunter.io/api-keys) |
-| Tavily | – | X-ray search in Auto mode, and company-site email search | [link](https://app.tavily.com/home) |
-| SerpApi | – | Backup engine for X-ray search (Google results) | [link](https://serpapi.com/manage-api-key) |
+| Tavily | – | Fast X-ray search (free tier: 1,000 credits/month) | [link](https://app.tavily.com/home) |
+| SerpApi | – | Backup X-ray engine (Google results) | [link](https://serpapi.com/manage-api-key) |
+| Hunter.io | – | Cold email: people's work addresses, the company's email pattern, address verification (free: 25 searches + 50 verifications/month) | [link](https://hunter.io/api-keys) |
+| ZeroBounce | – | Cold email: second address verifier (100 free checks/month) | [link](https://www.zerobounce.net/members/API) |
+| GitHub token | – | Cold email: company's GitHub org, public email and engineers | [link](https://github.com/settings/tokens?type=beta) |
 
 ## ☁️ Host it (Docker)
 
@@ -132,7 +192,7 @@ echo "APP_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
 docker compose up -d --build
 ```
 
-Open `http://<server>:8765` and put HTTPS in front of it. After creating your account, set `ALLOW_SIGNUP=false` in `.env` to close sign-ups. In hosted mode, Auto-fill is replaced by **Open apply page**.
+Open `http://<server>:8765` and put HTTPS in front of it. After creating your account, set `ALLOW_SIGNUP=false` in `.env` to close sign-ups. The apply bot drives a browser on your own computer, so it runs only in local mode.
 
 ## 🧪 Free demo on Vercel
 
@@ -181,8 +241,10 @@ flowchart TD
     T -- yes --> SEND[📤 Send within the daily cap]
 ```
 
-- No invented facts, no guessed email addresses, no auto-submitted applications.
-- LinkedIn, Indeed, Naukri and similar sites are links only; they are never scraped.
+- No invented facts: cover letters and answers come from your resume and the job post, and any number not found in either is rejected.
+- **Review before submit** is the default. Auto-submit has a daily cap of 50, 20–60 s gaps between applications, and stops after 3 failures in a row.
+- The bot pauses for CAPTCHAs, login walls, salary and visa questions, and questions it can't answer.
+- LinkedIn Easy Apply isn't automated (ban risk). For LinkedIn, Indeed and Naukri jobs, the bot follows "Apply on company site" when it leads to a supported form; otherwise it hands the page to you.
 - Passwords are hashed with bcrypt. Keys are encrypted with `APP_SECRET`. Each user's data is kept separate.
 
 ## ⚙️ Server settings (`.env`)
@@ -212,9 +274,12 @@ Needs [Node 20+](https://nodejs.org). The built UI in `frontend/dist` is committ
 ## 🗂️ Layout
 
 ```
-server.py      API + serves the UI        frontend/   React UI (dist/ = built)
-accounts.py    logins + encrypted keys    jobs.py     job sources, filters, ranking
-worker.py      background tasks           drafts.py   drafting + fact checks
-autofill.py    fills forms (no submit)    finder.py   published contacts
-hunt/          mailer, inbox sync, DB     run.bat · run.sh · Dockerfile
+server.py      API + serves the UI          frontend/    React UI (dist/ = built)
+xray.py        X-ray search engines         sites.yaml   X-ray sites + single-posting patterns
+sources.py     company boards, links, IMAP  companies.yaml  verified company boards
+applybot.py    Playwright apply bot         answers.py   answer bank
+drafts.py      follow-up drafts             jobs.py      eligibility + ranking
+accounts.py    logins + encrypted keys      hunt/        mailer, inbox sync, DB
+cold.py        company research, people, addresses, cold emails, spam checks, imports
+extension/     "Save to Hunt" browser extension (load unpacked)
 ```

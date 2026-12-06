@@ -10,23 +10,22 @@ export const KEY_INFO: Record<SecretName, { label: string; what: string; require
   GMAIL_APP_PASSWORD: { label: "Gmail App Password", required: true,
     what: "Lets the app send email from your Gmail. Use a 16-letter App Password, not your normal password." },
   GROQ_API_KEY: { label: "Groq API key", required: true,
-    what: "Reads your resume and writes every draft. Free tier is enough." },
+    what: "Reads your resume, writes cover letters, answers open questions from your resume, drafts follow-ups. Free tier is enough." },
   GEMINI_API_KEY: { label: "Gemini API key",
     what: "Second model for drafts when Groq is rate-limited. Each draft shows which model wrote it." },
-  ADZUNA_APP_ID: { label: "Adzuna App ID", what: "Adds Adzuna job listings (India, US, UK). Needs the App Key too." },
-  ADZUNA_APP_KEY: { label: "Adzuna App Key", what: "Pairs with the Adzuna App ID." },
-  GITHUB_TOKEN: { label: "GitHub token",
-    what: "Finds a company's website and published email from its GitHub organisation. No scopes needed." },
-  HUNTER_API_KEY: { label: "Hunter API key",
-    what: "Adds hiring addresses Hunter has seen published on the web, with the page. Guessed addresses are ignored." },
   SERPAPI_KEY: { label: "SerpApi key",
-    what: "Backup engine for X-ray search (real Google results) when Tavily is missing or out of credits." },
+    what: "Second X-ray engine (real Google results, one call per group) when Tavily is missing or out of credits." },
   TAVILY_API_KEY: { label: "Tavily API key",
-    what: "Runs X-ray search in Auto mode, and searches company sites for published hiring emails. Test uses 1 credit." },
+    what: "Faster, better web search for X-ray, company websites, theme search and LinkedIn people results; also adds recent news to company research." },
+  HUNTER_API_KEY: { label: "Hunter.io API key",
+    what: "Cold email: finds real people's work addresses at a company, the company's email pattern, and verifies addresses so guesses don't bounce. Free: 25 searches + 50 verifications a month." },
+  ZEROBOUNCE_API_KEY: { label: "ZeroBounce API key",
+    what: "Cold email: second address verifier (100 free checks a month). Verified addresses can be sent without your extra confirmation." },
+  GITHUB_TOKEN: { label: "GitHub token",
+    what: "Cold email: finds the company's GitHub org, its public email and public engineers. A fine-grained token with no permissions is enough." },
 };
 
-export const OPTIONAL_KEYS: SecretName[] = ["GEMINI_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY", "GITHUB_TOKEN",
-  "HUNTER_API_KEY", "TAVILY_API_KEY", "SERPAPI_KEY"];
+export const OPTIONAL_KEYS: SecretName[] = ["HUNTER_API_KEY", "ZEROBOUNCE_API_KEY", "TAVILY_API_KEY", "GITHUB_TOKEN", "SERPAPI_KEY", "GEMINI_API_KEY"];
 
 export function SecretRow({ name, account, link, onChange, hideLabel }: {
   name: SecretName; account: Account; link: string; onChange: (a: Account) => void; hideLabel?: boolean;

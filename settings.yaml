@@ -1,79 +1,15 @@
-# App-wide defaults only. No personal data here: each user's name, Gmail, links and keys are entered in the app
-# (setup wizard / Settings) and stored per user, keys encrypted. The fields below are only used by the old
-# command-line pipeline (hunt.py) and are intentionally empty.
-me:
-  name: ""
-  gmail: ""
-  college: ""
-  github: ""
-  linkedin: ""
-  resume_pdf: "resume.pdf"
-  resume_url: ""
-  extra_context: ""
+# App-wide defaults. No personal data here: each user's name, Gmail, links and keys are entered in the app
+# (setup wizard / Settings) and stored per user, keys encrypted.
 
-search:
-  goal: ""                               # command-line pipeline only
-  country: in
-  # Queries sent to JSearch (Google Jobs: LinkedIn, Naukri, Indeed, Glassdoor...) and Adzuna. Each query = 1 request/day.
-  queries:
-    - "machine learning intern"
-    - "AI intern"
-    - "NLP intern"
-    - "LLM intern"
-    - "data science intern"
-    - "generative AI intern"
-  # Cheap filters before any AI tokens are spent (whole-word matches, case-insensitive):
-  keywords: [machine learning, ml, ai, artificial intelligence, nlp, llm, llms, genai, generative ai, deep learning,
-             data science, data scientist, computer vision, rag, pytorch, tensorflow, transformers, applied scientist]
-  level_title: [intern, interns, internship, internships, trainee, apprentice, graduate, new grad, fresher, freshers,
-                entry level, entry-level, junior, campus, university, summer, student, early career]
-  exclude_title: [senior, sr, staff, principal, lead, manager, director, head, vp, architect, distinguished]
-  locations: [india, ind, bengaluru, bangalore, hyderabad, pune, mumbai, delhi, new delhi, gurugram, gurgaon, noida,
-              chennai, kolkata, ahmedabad, jaipur, indore, bhopal]
-  remote_ok: true                         # also keep "Remote" roles, unless tied to a region below
-  exclude_remote_regions: [us, usa, united states, uk, united kingdom, emea, europe, canada, germany, france, ireland,
-                           netherlands, spain, poland, brazil, mexico, latam, americas, north america, australia, japan,
-                           singapore, new york, san francisco, london, seattle, toronto]
-  min_score: 65                           # Claude's 0-100 fit score; below this the job is dropped
-  exclude_companies: []
-
-contacts:
-  hunter_monthly_searches: 25             # Hunter free plan quota; the script never exceeds it
-  hunter_monthly_verifications: 50
-  min_contacts_per_company: 2             # stop auto-searching a company once it has this many
-  max_per_company: 2                      # emails per company (e.g. 1 recruiter + 1 engineer)
-
+# Follow-up emails go through Gmail with a warmup: day 1 cap, +step per day, up to daily_cap.
 sending:
-  warmup_start: 8                         # day 1 cap
-  warmup_step: 3                          # +3 per day...
-  daily_cap: 25                           # ...up to this. Keep it low: personal Gmail + cold email = spam risk above this
+  warmup_start: 8
+  warmup_step: 3
+  daily_cap: 25                           # keep it low: personal Gmail + cold email = spam risk above this
   delay_seconds: [90, 300]                # random gap between emails
-  draft_batch: 30                         # max new drafts per `draft` run
 
-followup:
-  enabled: false                          # true = after N days with no reply, draft ONE in-thread follow-up (you still review it)
-  after_days: 6
-
-# true = use NO third-party APIs or keys at all (JSearch, Adzuna, Hunter, GitHub, Anthropic are ignored even if set).
-#   Jobs: company career boards listed in companies.yaml (public, no key, no limit).
-#   Contacts: /hunt finds them by web research inside Claude Code, plus `import-contacts` CSVs.
-#   Only Gmail (your own login, for send/sync) is still used.
-no_api: true
-
-research:
-  max_searches: 2                         # web searches per company in /hunt (fewer = less Claude usage)
-
-ai:
-  mode: claude-code                       # claude-code = free: AI steps run inside Claude Code via /hunt (no API key)
-                                          # api = fully automatic via paid Anthropic API (needs ANTHROPIC_API_KEY)
-
-models:                                   # used only when ai.mode is api
-  writer: claude-opus-5-5
-  matcher: claude-opus-5-5
-  research: claude-opus-5-5
-
-# Drafting models. Groq is required (each user's own key); Gemini is used only if Groq fails and the user added a
-# Gemini key. The model that wrote each draft is shown next to it. Never a template fallback.
+# Groq writes cover letters, open-question answers and follow-ups (each user's own key). Gemini is used only if Groq
+# fails and the user added a Gemini key. The model that wrote each draft is shown next to it.
 llm:
   groq_models: [openai/gpt-oss-120b, openai/gpt-oss-20b]
   gemini_model: gemini-2.5-flash

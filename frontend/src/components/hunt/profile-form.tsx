@@ -7,12 +7,18 @@ import { Input } from "@/components/ui/input";
 
 const FIELDS: { k: keyof Profile; label: string; hint?: string; type?: string; required?: boolean }[] = [
   { k: "name", label: "Full name", required: true, hint: "Signs your emails and fills application forms." },
-  { k: "gmail", label: "Gmail address", type: "email", required: true, hint: "Emails are sent from this account." },
-  { k: "phone", label: "Phone", hint: "Used only to fill application forms." },
+  { k: "gmail", label: "Gmail address", type: "email", required: true, hint: "Emails are sent from this account; forms get it as your email." },
+  { k: "phone", label: "Phone", hint: "With country code. Every application form asks for it." },
   { k: "linkedin", label: "LinkedIn URL" },
-  { k: "github", label: "GitHub or portfolio URL" },
+  { k: "github", label: "GitHub URL" },
+  { k: "website", label: "Portfolio / website" },
   { k: "college", label: "College / university" },
+  { k: "degree", label: "Degree", hint: "e.g. Bachelor's / B.Tech" },
+  { k: "major", label: "Major / discipline", hint: "e.g. Computer Science" },
   { k: "grad_year", label: "Graduation year" },
+  { k: "city", label: "City" },
+  { k: "country", label: "Country", hint: "Also decides which locations count as open to you." },
+  { k: "authorized_countries", label: "Authorized to work in", hint: "Comma-separated, e.g. India. Answers 'are you authorized to work in X?' with Yes/No. Visa and sponsorship questions are always asked." },
   { k: "resume_url", label: "Public resume link", hint: "Optional. Goes in the email footer (e.g. a Google Drive link)." },
 ];
 

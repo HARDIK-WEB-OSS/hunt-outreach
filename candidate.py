@@ -19,8 +19,12 @@ SENIOR = ["senior", "sr", "staff", "principal", "lead", "manager", "director", "
 def read_resume(name: str, data: bytes) -> str:
     n = name.lower()
     if n.endswith(".pdf"):
-        from jobs import pdf_text
-        return pdf_text(io.BytesIO(data))
+        try:
+            import pymupdf
+            return "\n".join(p.get_text() for p in pymupdf.open(stream=data, filetype="pdf"))
+        except Exception:
+            from pypdf import PdfReader
+            return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages)
     if n.endswith(".docx"):
         xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode("utf-8", "ignore")
         paras = re.findall(r"<w:p[ >].*?</w:p>", xml, flags=re.S)

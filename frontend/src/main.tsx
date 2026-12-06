@@ -8,6 +8,7 @@ import { useTheme } from "./theme";
 import "./styles.css";
 import "./extra.css";
 import "./theme-light.css";
+import "./palette.css";
 
 function ThemedToaster() {
   const [theme] = useTheme();

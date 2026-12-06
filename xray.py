@@ -1,10 +1,16 @@
+"""X-ray job search: search engines restricted to job sites, keeping only single job-posting URLs.
+
+Engine chain (first available, falls back on error or quota):
+  tavily   TAVILY_API_KEY  plain query + include_domains (never Google "site:" syntax)
+  serpapi  SERPAPI_KEY     real Google query with (site:a OR site:b ...)
+  free     no key          ddgs (DuckDuckGo library) with site: queries, 1 query / 3 s, retry once on rate limit
+"""
 import hashlib
 import json
 import re
 import threading
 import time
-from datetime import date
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 import httpx
 import yaml
@@ -13,8 +19,23 @@ from hunt.config import ROOT, env, user_dir
 
 SITES_FILE = ROOT / "sites.yaml"
 CACHE_SECS = 6 * 3600
-MAX_WORDS = 32
+FREE_GAP = 3.0
+FREE_BACKENDS = ("yahoo", "bing", "yandex", "google")
 _lock = threading.Lock()
+_be_lock = {b: threading.Lock() for b in FREE_BACKENDS}   # each free backend has its own 3 s lane
+_be_last = {b: 0.0 for b in FREE_BACKENDS}
+_order = list(FREE_BACKENDS)
+
+
+def _pool(n: int):
+    """Thread pool whose tasks keep the caller's user context (keys, data folder)."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    class P(ThreadPoolExecutor):
+        def submit(self, fn, /, *a, **k):
+            return super().submit(contextvars.copy_context().run, fn, *a, **k)
+    return P(max_workers=n)
 
 
 class SearchError(Exception):
@@ -30,17 +51,11 @@ def google(q: str) -> str:
     return "https://www.google.com/search?q=" + quote_plus(q)
 
 
-def q(*parts: str) -> str:
-    return " ".join(f'"{p}"' for p in parts if p)
+def site_or(domains: list[str]) -> str:
+    return "(" + " OR ".join(f"site:{d}" for d in domains) + ")"
 
 
-def _words(s: str) -> int:
-    return len(s.split())
-
-
-def _domain(site: str) -> str:
-    return site.split("/")[0]
-
+# ---------- cache ----------
 
 def _json(path, default):
     try:
@@ -50,8 +65,7 @@ def _json(path, default):
 
 
 def _cache_get(key: str):
-    c = _json(user_dir() / "xray_cache.json", {})
-    hit = c.get(key)
+    hit = _json(user_dir() / "xray_cache.json", {}).get(key)
     return hit["v"] if hit and time.time() - hit["t"] < CACHE_SECS else None
 
 
@@ -63,102 +77,423 @@ def _cache_put(key: str, v) -> None:
         p.write_text(json.dumps(c), encoding="utf-8")
 
 
-def _bump(provider: str) -> None:
-    with _lock:
-        p = user_dir() / "xray_usage.json"
-        u = _json(p, {})
-        m = date.today().strftime("%Y-%m")
-        u.setdefault(m, {}).setdefault(provider, 0)
-        u[m][provider] += 1
-        p.write_text(json.dumps(u), encoding="utf-8")
+# ---------- engines ----------
+
+def engines() -> list[str]:
+    out = []
+    if env("TAVILY_API_KEY"):
+        out.append("tavily")
+    if env("SERPAPI_KEY"):
+        out.append("serpapi")
+    return out + ["free"]
 
 
-def _tavily(text: str, domains: list[str], n: int = 20) -> list[dict]:
-    body = {"query": text[:390], "max_results": n, "search_depth": "basic"}
+def _tavily(text: str, domains: list[str], exclude: list[str] | None = None) -> list[dict]:
+    body = {"query": text[:390], "max_results": 20, "search_depth": "basic"}
     if domains:
-        body["include_domains"] = sorted({_domain(d) for d in domains})
-    r = httpx.post("https://api.tavily.com/search", timeout=30, json=body,
+        body["include_domains"] = domains
+    if exclude:
+        body["exclude_domains"] = exclude[:150]
+    r = httpx.post("https://api.tavily.com/search", timeout=40, json=body,
                    headers={"Authorization": f"Bearer {env('TAVILY_API_KEY')}"})
-    _bump("tavily")
     if r.status_code >= 400:
-        raise SearchError(f"Tavily HTTP {r.status_code}: {r.text[:160]}")
-    return [{"title": x.get("title", ""), "url": x.get("url", ""), "snippet": x.get("content", "")[:600]}
+        raise SearchError(f"Tavily HTTP {r.status_code}: {r.text[:200]}")
+    return [{"title": x.get("title", ""), "url": x.get("url", ""), "snippet": (x.get("content") or "")[:600]}
             for x in r.json().get("results", [])]
 
 
-def _serpapi(gq: str, n: int = 20) -> list[dict]:
-    r = httpx.get("https://serpapi.com/search.json", timeout=30,
-                  params={"engine": "google", "q": gq, "num": n, "api_key": env("SERPAPI_KEY")})
-    _bump("serpapi")
-    if r.status_code >= 400:
-        raise SearchError(f"SerpApi HTTP {r.status_code}: {r.text[:160]}")
-    return [{"title": x.get("title", ""), "url": x.get("link", ""), "snippet": x.get("snippet", "")}
-            for x in r.json().get("organic_results", [])]
-
-
-def search(text: str, domains: list[str], gq: str) -> tuple[list[dict], str]:
-    key = hashlib.md5(json.dumps([text, sorted(domains), gq]).encode()).hexdigest()
-    hit = _cache_get(key)
-    if hit is not None:
-        return hit, "cache"
-    errors = []
-    if env("TAVILY_API_KEY"):
-        try:
-            res = _tavily(text, domains)
-            _cache_put(key, res)
-            return res, "tavily"
-        except (SearchError, httpx.HTTPError, ValueError) as e:
-            errors.append(str(e))
-    if env("SERPAPI_KEY"):
-        try:
-            res = _serpapi(gq)
-            _cache_put(key, res)
-            return res, "serpapi"
-        except (SearchError, httpx.HTTPError, ValueError) as e:
-            errors.append(str(e))
-    if not errors:
-        raise SearchError("Auto mode needs a Tavily or SerpApi key (Settings). Free mode works without one.")
-    raise SearchError(" | ".join(errors))
-
-
-_quota: dict[int, tuple[float, dict]] = {}
-
-
-def quota(uid: int) -> dict:
-    hit = _quota.get(uid)
-    if hit and time.time() - hit[0] < 300:
-        return hit[1]
-    used = _json(user_dir() / "xray_usage.json", {}).get(date.today().strftime("%Y-%m"), {})
-    out = {"tavily": None, "serpapi": None, "used_this_month": used,
-           "auto": bool(env("TAVILY_API_KEY") or env("SERPAPI_KEY"))}
-    if env("TAVILY_API_KEY"):
-        try:
-            j = httpx.get("https://api.tavily.com/usage", timeout=10,
-                          headers={"Authorization": f"Bearer {env('TAVILY_API_KEY')}"}).json()
-            k, a = j.get("key") or {}, j.get("account") or {}
-            lim, use = k.get("limit") or a.get("plan_limit"), k.get("usage") if k.get("limit") else a.get("plan_usage")
-            out["tavily"] = {"left": (lim - use) if lim is not None and use is not None else None, "limit": lim}
-        except (httpx.HTTPError, ValueError, TypeError):
-            out["tavily"] = {"left": None, "limit": None}
-    if env("SERPAPI_KEY"):
-        try:
-            j = httpx.get("https://serpapi.com/account.json", timeout=10, params={"api_key": env("SERPAPI_KEY")}).json()
-            out["serpapi"] = {"left": j.get("total_searches_left", j.get("plan_searches_left")),
-                              "limit": j.get("searches_per_month")}
-        except (httpx.HTTPError, ValueError):
-            out["serpapi"] = {"left": None, "limit": None}
-    _quota[uid] = (time.time(), out)
+def _serpapi(gq: str, pages: int = 2) -> list[dict]:
+    out = []
+    for start in (0, 10)[:pages]:
+        r = httpx.get("https://serpapi.com/search.json", timeout=40,
+                      params={"engine": "google", "q": gq, "num": 10, "start": start, "api_key": env("SERPAPI_KEY")})
+        if r.status_code >= 400:
+            if out:
+                break
+            raise SearchError(f"SerpApi HTTP {r.status_code}: {r.text[:200]}")
+        j = r.json()
+        if j.get("error") and not out:
+            raise SearchError(f"SerpApi: {j['error'][:200]}")
+        out += [{"title": x.get("title", ""), "url": x.get("link", ""), "snippet": x.get("snippet", "")}
+                for x in j.get("organic_results", [])]
+        if len(j.get("organic_results", [])) < 10:
+            break
     return out
 
 
-ROLE_TERM = {"Internship": "intern", "Part-time": "part-time", "Contract": "contract"}
-LOC_NAME = {"India": "India", "US": "United States", "Europe": "Europe"}
+def _free_one(q: str, page: int, start: int = 0) -> list[dict]:
+    from ddgs import DDGS
+    from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
+    last = ""
+    order = list(_order)
+    order = order[start % len(order):] + order[:start % len(order)]
+    for be in order:
+        for attempt in (1, 2):
+            with _be_lock[be]:
+                wait = _be_last[be] + FREE_GAP - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+                _be_last[be] = time.time()
+            try:
+                res = DDGS(timeout=10).text(q, max_results=20, backend=be, page=page)
+                if res:
+                    return [{"title": x.get("title", ""), "url": x.get("href", ""), "snippet": x.get("body", "")}
+                            for x in res]
+                break
+            except RatelimitException as e:
+                last = f"{be}: rate limited ({e})"
+                if attempt == 1:
+                    time.sleep(8)
+                    continue
+            except (TimeoutException, DDGSException) as e:
+                last = f"{be}: {str(e)[:80]}"
+                if isinstance(e, TimeoutException) and be in _order:
+                    _order.remove(be)
+                    _order.append(be)
+            break
+    if last and "No results" not in last:
+        raise SearchError(f"free engine: {last}")
+    return []
 
 
-def _base(roles: list[str], keywords: str) -> str:
-    kws = [k.strip() for k in keywords.split(",") if k.strip()]
-    role = next((ROLE_TERM[r] for r in roles if r in ROLE_TERM), "")
-    return q(kws[0] if kws else "software engineer", role)
+def _free(queries: list[str], pages: int = 1, useful=lambda url: True) -> list[dict]:
+    """Free engine: queries spread over the backends' lanes in parallel (each backend still gets 1 query / 3 s)."""
+    def one(i, q):
+        got, errs = [], []
+        for page in range(1, pages + 1):
+            if page > 1 and not any(useful(r["url"]) for r in got):
+                break
+            try:
+                res = _free_one(q, page, start=i)
+            except SearchError as e:
+                errs.append(str(e))
+                break
+            got += [r | {"query": q} for r in res]
+            if not res:
+                break
+        return got, errs
+    out, seen, errors = [], set(), []
+    with _pool(len(FREE_BACKENDS)) as ex:
+        for got, errs in ex.map(lambda a: one(*a), list(enumerate(queries))):
+            errors += errs
+            for r in got:
+                if r["url"] not in seen:
+                    seen.add(r["url"])
+                    out.append(r)
+    if not out and errors:
+        raise SearchError("; ".join(errors[:3]))
+    return out
+
+
+# Aggregators, social sites and content sites: never an employer's own career site.
+NOT_EMPLOYER = ["jooble.org", "talent.com", "adzuna.com", "adzuna.in", "careerjet.com", "careerjet.co.in", "jobrapido.com",
+                "jora.com", "whatjobs.com", "jobsora.com", "trabajo.org", "neuvoo.com", "learn4good.com", "jobsearcher.com",
+                "wikipedia.org", "reddit.com", "youtube.com", "quora.com", "medium.com", "facebook.com", "x.com",
+                "twitter.com", "instagram.com", "levels.fyi", "payscale.com", "salary.com", "ambitionbox.com",
+                "geeksforgeeks.org", "prepinsta.com", "freshersnow.com", "github.com", "intern-list.com",
+                "jobsavior.com", "lensa.com", "recruit.net", "careerbliss.com", "theladders.com", "snagajob.com",
+                "getwork.com", "jobilize.com", "jobleads.com", "efinancialcareers.com", "jobs.cz", "glassdoor.co.uk"]
+
+
+def board_domains() -> list[str]:
+    """Every job-board / ATS domain in sites.yaml, plus aggregators: excluded from the open career-site search."""
+    out = []
+    for g in conf().get("groups", {}).values():
+        out += list(g.get("sites") or {})
+    big = ["linkedin.com", "indeed.com", "glassdoor.com", "naukri.com", "ziprecruiter.com", "monster.com", "simplyhired.com"]
+    seen, res = set(), []
+    for d in big + NOT_EMPLOYER + out:
+        if d not in seen:
+            seen.add(d)
+            res.append(d)
+    return res
+
+
+def _chunks(xs: list, n: int) -> list[list]:
+    n = max(1, int(n or 1))
+    return [xs[i:i + n] for i in range(0, len(xs), n)]
+
+
+def _parallel(fn, args: list) -> tuple[list[dict], list[str]]:
+    out, seen, errors = [], set(), []
+
+    def one(a):
+        try:
+            return fn(*a), ""
+        except (SearchError, httpx.HTTPError, ValueError) as e:
+            return [], str(e)[:200]
+    with _pool(6) as ex:
+        for (res, err), a in zip(ex.map(one, args), args):
+            if err:
+                errors.append(err)
+            for r in res:
+                if r["url"] not in seen:
+                    seen.add(r["url"])
+                    out.append(r | {"query": a[0] + (f"  [{', '.join(a[1])}]" if len(a) > 1 and a[1] else "")})
+    return out, errors
+
+
+def search_group(text: str, group: dict) -> tuple[list[dict], str, list[str]]:
+    """One group's results. Returns (results, engine, queries sent)."""
+    sites = group.get("sites") or {}
+    domains = list(sites)
+    is_open = bool(group.get("open"))
+    c = conf()
+    key = hashlib.md5(json.dumps([text, sorted(domains), is_open, group.get("queries"), engines(),
+                                  c.get("tavily_chunk"), c.get("serpapi_chunk")]).encode()).hexdigest()
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit["r"], hit["e"] + " (cached)", hit["q"]
+    open_qs = [t.format(q=text) for t in group.get("queries") or ["{q} careers apply"]]
+    errors = []
+    for eng in engines():
+        try:
+            if eng == "tavily":
+                if is_open:
+                    ex = board_domains()
+                    args = [(q, [], ex) for q in open_qs]
+                else:
+                    args = [(text, ch) for ch in _chunks(domains, group.get("tavily_chunk", c.get("tavily_chunk", 4)))]
+                res, errs = _parallel(_tavily, args)
+                qs = [a[0] + (f"  [{', '.join(a[1])}]" if a[1] else "  [whole web minus job boards]") for a in args]
+            elif eng == "serpapi":
+                if is_open:
+                    minus = " ".join(f"-site:{d}" for d in board_domains()[:12])
+                    qs = [f"{q} {minus}" for q in open_qs]
+                else:
+                    qs = [f"{text} {site_or(ch)}" for ch in _chunks(domains, group.get("serpapi_chunk", c.get("serpapi_chunk", 8)))]
+                res, errs = _parallel(lambda q: _serpapi(q, pages=1), [(q,) for q in qs])
+            else:
+                if is_open:
+                    qs = [f"{q} -site:linkedin.com -site:indeed.com -site:glassdoor.com -site:naukri.com" for q in open_qs]
+                    res = _free(qs)
+                else:
+                    # free engines ignore path filters and return few results for OR queries: one query per site
+                    qs = [f"{text} {sites[d].get('hint', '')} site:{d}".replace("  ", " ") for d in domains]
+                    qs += [tpl.format(q=text) for d in domains for tpl in sites[d].get("free_queries") or []]
+                    res = _free(qs, useful=lambda u: not classify(u, sites)[2])
+                errs = []
+            if not res and errs:
+                raise SearchError("; ".join(errs[:3]))
+        except (SearchError, httpx.HTTPError, ValueError) as e:
+            errors.append(f"{eng}: {e}")
+            continue
+        _cache_put(key, {"r": res, "e": eng, "q": qs})
+        return res, eng + (f" ({len(errs)} of {len(qs)} calls failed: {errs[0][:120]})" if errs else ""), qs
+    raise SearchError(" | ".join(errors))
+
+
+# ---------- URL handling ----------
+
+def _host(url: str) -> str:
+    return urlparse(url).netloc.lower().split(":")[0].removeprefix("www.")
+
+
+def site_of(url: str, sites: dict) -> str:
+    h = _host(url)
+    return next((d for d in sorted(sites, key=len, reverse=True) if h == d or h.endswith("." + d)), "")
+
+
+def canonical(url: str, rule: dict) -> str:
+    p = urlparse(url)
+    qs = parse_qs(p.query)
+    c = (rule or {}).get("canon")
+    host = p.netloc.lower()
+    if c == "linkedin":
+        m = re.search(r"/jobs/view/(?:[^/?]*?-)?(\d{6,})", p.path)
+        jid = m.group(1) if m else (qs.get("currentJobId") or [""])[0]
+        if jid.isdigit():
+            return f"https://www.linkedin.com/jobs/view/{jid}"
+    if c == "indeed":
+        jk = (qs.get("jk") or qs.get("vjk") or [""])[0]
+        if re.fullmatch(r"[0-9a-f]{16}", jk):
+            return f"https://{host}/viewjob?jk={jk}"
+    keep = {k: v for k, v in qs.items() if k in ("jk", "jobListingId", "gh_jid", "id")}
+    q = "&".join(f"{k}={v[0]}" for k, v in keep.items())
+    return f"{p.scheme or 'https'}://{host}{p.path.rstrip('/') or '/'}" + (f"?{q}" if q else "")
+
+
+def classify(url: str, sites: dict) -> tuple[str, str, str]:
+    """Return (site, canonical_url, drop_reason). drop_reason is '' when the URL is a single posting."""
+    if not url.startswith("http"):
+        return "", url, "not a web link"
+    site = site_of(url, sites)
+    if not site:
+        return "", url, f"not one of this group's sites ({_host(url)})"
+    rule = sites[site] or {}
+    cu = canonical(url, rule)
+    p = urlparse(cu)
+    path = p.path + ("?" + p.query if p.query else "")
+    if not rule.get("job"):
+        return site, cu, "site has no single-posting pattern"
+    if not re.search(rule["job"], path):
+        return site, cu, "list/search/company page, not a single posting"
+    return site, cu, ""
+
+
+JOB_PATH = re.compile(r"(?i)(/(jobs?|careers?|positions?|openings?|vacanc(y|ies)|opportunit(y|ies)|requisitions?|postings?|"
+                      r"job-?details?|jobdetail|stellen\w*|empleos?|vagas?|offres?|emploi)(/|-|_|\.|$)|[?&](gh_jid|jobid|job_id|jid|reqid|req_id|pid|id)=)")
+
+
+def classify_open(url: str) -> tuple[str, str, str]:
+    """Open career-site search: (host, url, drop_reason). The page check (JobPosting data) happens after this."""
+    if not url.startswith("http"):
+        return "", url, "not a web link"
+    h = _host(url)
+    if any(h == d or h.endswith("." + d) for d in board_domains()):
+        return h, url, f"job board / aggregator ({h}), searched in its own group"
+    p = urlparse(url)
+    path = p.path + ("?" + p.query if p.query else "")
+    segs = [x for x in p.path.split("/") if x]
+    if not JOB_PATH.search(path):
+        return h, url, "URL doesn't look like a job page"
+    if len(segs) < 2 and not re.search(r"(^|&)\w*id=", p.query or "", re.I):
+        return h, url, "careers home / list page, not a single posting"
+    return h, url.split("#")[0], ""
+
+
+# ---------- parsing ----------
+
+SITE_SUFFIX = re.compile(r"(?i)\s*[|\-–·:]\s*(linkedin|indeed(\.com)?|glassdoor|naukri(\.com)?|internshala|monster(\.com)?|"
+                         r"ziprecruiter|wellfound|built ?in|dice|foundit|instahyre|cutshort|seek|jobstreet|reed(\.co\.uk)?|"
+                         r"stepstone|bayt(\.com)?|glints|remote ?ok|we work remotely|himalayas|remotive|jobicy|"
+                         r"y combinator|work at a startup|handshake|totaljobs|cwjobs|simplyhired|careerbuilder|"
+                         r"naukrigulf(\.com)?|gulftalent|computrabajo|jobberman|hirist|iimjobs|unstop|shine(\.com)?|"
+                         r"workable|lever|greenhouse|ashby|smartrecruiters|jobvite|workday|recruitee|personio)\b.*$")
+SLUG_COMPANY_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "smartrecruiters.com")
+LOC_RX = re.compile(r"(?i)\b(remote|hybrid|on-?site|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|delhi|gurugram|"
+                    r"gurgaon|noida|kolkata|india|united states|usa|new york|san francisco|seattle|austin|boston|"
+                    r"toronto|vancouver|canada|london|united kingdom|uk|berlin|germany|paris|amsterdam|dublin|"
+                    r"europe|singapore|sydney|melbourne|australia|dubai|uae|riyadh|saudi arabia|tokyo|"
+                    r"são paulo|sao paulo|mexico city|lagos|nairobi|cape town|johannesburg)\b")
+
+
+def _titlecase_slug(s: str) -> str:
+    return re.sub(r"\s+", " ", s.replace("-", " ").replace("_", " ")).strip().title()
+
+
+def _from_slug(site: str, path: str) -> tuple[str, str, str]:
+    """(title, company, location) from URL slugs that encode them."""
+    if site == "linkedin.com":
+        m = re.match(r"/jobs/view/([^/?]+)-\d{6,}", path)
+        if m and "-at-" in m.group(1):
+            t, _, c = m.group(1).rpartition("-at-")
+            return _titlecase_slug(t), _titlecase_slug(c), ""
+    if site == "internshala.com":
+        m = re.match(r"/(?:internship|job)/detail/([^/?]+?)\d{6,}", path)
+        if m:
+            s = m.group(1)
+            t, _, c = s.rpartition("-at-")
+            loc = ""
+            if "-in-" in t:
+                t, _, loc = t.rpartition("-in-")
+            t = t.removeprefix("work-from-home-")
+            return _titlecase_slug(t), _titlecase_slug(c), _titlecase_slug(loc) or (
+                "Remote" if s.startswith("work-from-home") else "")
+    if site == "naukri.com":
+        m = re.match(r"/job-listings-(.+?)-(\d+-to-\d+-years?)-\d+", path)
+        if m:
+            return _titlecase_slug(m.group(1)), "", ""
+    return "", "", ""
+
+
+def _company_from_url(url: str) -> str:
+    p = urlparse(url)
+    host, segs = p.netloc.lower(), [s for s in p.path.split("/") if s]
+    if any(host.endswith(h) for h in SLUG_COMPANY_HOSTS) and segs:
+        return _titlecase_slug(segs[0])
+    if host.endswith("myworkdayjobs.com") or host.endswith("recruitee.com") or host.endswith("jobs.personio.com"):
+        return _titlecase_slug(host.split(".")[0])
+    if host.endswith("ycombinator.com") and len(segs) > 1:
+        return _titlecase_slug(segs[1])
+    if host.endswith("himalayas.app") and len(segs) > 1:
+        return _titlecase_slug(segs[1])
+    return ""
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+LIST_TITLE = re.compile(r"(?i)^\s*[\d,.]+\+?\s+.*\bjobs?\b|\bjobs? (hiring|in|near|available)\b.*\b(now|today)\b|"
+                        r"\b(jobs?|vacancies|openings) (in|near) [A-Z]|\bjob search\b|\bbest .* jobs\b")
+
+
+def parse(r: dict, site: str, url: str) -> dict | None:
+    raw = unquote(r.get("title") or "").strip()
+    t = re.sub(r"(?i)^(job application for|apply for|job:|\[hiring\])\s+", "", raw)
+    t = re.sub(r"(?i)\s+(job|jobs)\s*(\(.*|\.\.\.|…)?$", "", t) if re.search(r"(?i)\bis hiring\b", t) else t
+    t = SITE_SUFFIX.sub("", t).strip(" -|–")
+    t = re.sub(r"\s*(\.\.\.|…)\s*$", "", t)
+    t = re.sub(r"\s+[—–]\s+", " in ", t, count=1) if re.search(r"(?i)\s(at|@)\s", t) else t   # "X at Co — Loc"
+    if LIST_TITLE.search(t):
+        return None      # a search-page title ("600 Data Analyst Jobs Hiring Now"): needs the posting's own page
+    path = urlparse(r.get("url") or url).path
+    s_title, s_company, s_loc = _from_slug(site, path)
+    url_company = _company_from_url(url)
+    title = company = location = ""
+    m_hiring = re.match(r"(?i)(.+?)\s+(?:is\s+)?hiring\s+(.+?)(?:\s+in\s+(.+))?$", t)
+    m_at = re.match(r"(?i)(.+?)\s+(?:at\s+|@\s*)(.+?)(?:\s+in\s+(.+))?$", t)
+    parts = [x.strip() for x in re.split(r"\s+[-–|]\s+", t) if x.strip()]
+    if m_hiring:
+        company, title, location = m_hiring.group(1), m_hiring.group(2), m_hiring.group(3) or ""
+    elif url_company and any(_norm(x) == _norm(url_company) for x in parts) and len(parts) > 1:
+        company = next(x for x in parts if _norm(x) == _norm(url_company))
+        title = next(x for x in parts if x is not company)
+    elif m_at:
+        title, company, location = m_at.group(1), m_at.group(2), m_at.group(3) or ""
+    elif parts:
+        title = parts[0]
+        company = url_company or s_company or (parts[1] if len(parts) > 1 else "")
+        if len(parts) > 2 and not location:
+            location = parts[2]
+    title = s_title if (not title or len(title) > 120) and s_title else title
+    company = company or s_company or url_company
+    location = location or s_loc
+    title = re.sub(r"\s+", " ", title).strip(" -–|,")
+    company = re.sub(r"\s+", " ", company).strip(" -–|,")
+    if not title or not company or len(title) > 140:
+        return None
+    text = f"{raw} {r.get('snippet', '')}"
+    if not location:
+        m = LOC_RX.search(text)
+        location = m.group(1).title() if m else ""
+    mode = "Remote" if re.search(r"(?i)\bremote\b|work from home|wfh", f"{text} {location} {path}") else \
+        "Hybrid" if re.search(r"(?i)\bhybrid\b", text) else "Onsite"
+    from jobs import posted_iso
+    return {"title": title, "company": company, "location": location or "See post", "mode": mode, "url": url,
+            "description": r.get("snippet", ""), "site": site, "source": "x-ray",
+            "posted_at": r.get("posted") or posted_iso("", f"{raw} {r.get('snippet', '')}"),
+            "posted_how": "post" if r.get("posted") else "search"}
+
+
+# ---------- run ----------
+
+def _page_metas(urls: list[str]) -> dict[str, dict]:
+    """Read title/company/location from each posting page (JSON-LD JobPosting / og tags), in parallel."""
+    if not urls:
+        return {}
+    from concurrent.futures import ThreadPoolExecutor
+    from sources import _meta
+
+    def one(u):
+        try:
+            return u, _meta(u)
+        except Exception as e:
+            return u, {"error": f"{type(e).__name__}: {str(e)[:60]}"}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, urls))
+
+ROLE_TERM = {"Internship": "intern", "Part-time": "part-time", "Contract": "contract", "Full-time": ""}
+
+
+def query_text(keywords: str, roles: list[str], location: str) -> str:
+    kw = keywords.strip() or "software engineer"
+    role = next((ROLE_TERM[r] for r in roles if ROLE_TERM.get(r)), "")
+    if role and role.lower() in kw.lower():
+        role = ""
+    loc = "" if location in ("", "Global") else location.split("/")[0]
+    return " ".join(x for x in (kw, role, loc) if x)
 
 
 def groups_for(locations: list[str]) -> dict:
@@ -168,371 +503,175 @@ def groups_for(locations: list[str]) -> dict:
     return {k: g for k, g in gs.items() if g.get("locations") == "all" or set(g.get("locations") or []) & set(locations)}
 
 
-def _chunks(base: str, sites: list[str]) -> list[list[str]]:
-    per = max(1, (MAX_WORDS - _words(base) - 1) // 2)
-    return [sites[i:i + per] for i in range(0, len(sites), per)]
-
-
-def _site_or(sites: list[str]) -> str:
-    return "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
-
-
-def job_links(roles: list[str], locations: list[str], keywords: str) -> list[dict]:
-    base = _base(roles, keywords)
+def google_links(keywords: str, roles: list[str], locations: list[str]) -> list[dict]:
+    loc = next((l for l in locations if l != "Global"), "")
+    text = query_text(keywords, roles, loc)
     out = []
     for gid, g in groups_for(locations).items():
-        parts = _chunks(f"({base})", list(g["sites"]))
-        for i, chunk in enumerate(parts):
-            label = g["label"] + (f" ({i + 1}/{len(parts)})" if len(parts) > 1 else "")
-            out.append({"group": gid, "label": label, "url": google(f"({base}) {_site_or(chunk)}")})
-    loc = " ".join(LOC_NAME[l] for l in locations if l in LOC_NAME)
-    out.append({"group": "all", "label": "All of Google", "url": google(f"{base} (apply OR careers OR hiring) {loc}".strip())})
+        if g.get("open"):
+            minus = " ".join(f"-site:{d}" for d in board_domains()[:12])
+            out.append({"group": gid, "label": g["label"], "url": google(f"{text} careers apply {minus}")})
+        else:
+            for n, ch in enumerate(_chunks(list(g["sites"]), 10), 1):
+                lab = g["label"] + (f" ({n})" if len(g["sites"]) > 10 else "")
+                out.append({"group": gid, "label": lab, "url": google(f"{text} {site_or(ch)}")})
     return out
 
 
-def _site_of(url: str, sites: dict) -> str:
-    p = urlparse(url)
-    host, path = p.netloc.lower().removeprefix("www."), p.path
-    for s in sorted(sites, key=len, reverse=True):
-        d, _, sp = s.partition("/")
-        if (host == d or host.endswith("." + d)) and path.startswith("/" + sp if sp else "/"):
-            return s
-    return ""
+ROLE_WORD = re.compile(r"(?i)\b(intern(ship)?|engineer|developer|analyst|scientist|designer|associate|manager|consultant|"
+                       r"specialist|architect|administrator|officer|executive|trainee|apprentice|graduate|co-?op|"
+                       r"researcher|technician|coordinator|representative|lead|sde|swe|programmer|tester|qa)\b")
+POSTING_ID = re.compile(r"(?i)(\d{4,}|\bR-?\d{3,}|\bJR?\d{3,}|\bREQ[-_]?\d+|[0-9a-f]{8}-[0-9a-f]{4}|"
+                        r"/(intern|engineer|developer|analyst|sde|swe)[a-z-]*/?$|[a-z]+-[a-z]+-(intern|engineer|developer|analyst)\b)")
+_SITE_SUFFIX = re.compile(r"\s*[|\-–·:]\s*[^|\-–·:]{2,40}(careers?|jobs?|hiring|recruiting)[^|\-–·:]{0,20}$", re.I)
 
 
-def _is_job(url: str, rule: dict, drop: str) -> bool:
-    p = urlparse(url)
-    full = p.path + ("?" + p.query if p.query else "")
-    return bool(re.search(rule["job"], full)) if rule and rule.get("job") else not re.search(drop, full)
+def _run_open(g: dict, res: list[dict], qs: list[str], raw: list, jobs: list, seen: set) -> int:
+    """Open-web results: ATS links go through their own pattern; employer pages are kept when they carry JobPosting
+    data, or when the URL names one posting and the page shows a job title and an apply action."""
+    known = {}
+    for gg in conf().get("groups", {}).values():
+        known.update(gg.get("sites") or {})
+    pre, cands = {}, {}
+    for r in res:
+        site = site_of(r["url"], known)
+        if site:
+            s2, cu, why = classify(r["url"], known)
+            kind = "ats"
+            if not why and parse(r, s2, cu):
+                kind = "ats-parsed"
+        else:
+            s2, cu, why = classify_open(r["url"])
+            kind = "open"
+        if not why and cu in seen:
+            why = "duplicate"
+        pre[r["url"]] = (s2, cu, why, kind)
+        if not why and kind != "ats-parsed":
+            cands[cu] = r
+    metas = _page_metas(list(cands))
+    kept = 0
+    for r in res:
+        site, cu, why, kind = pre[r["url"]]
+        j = None
+        if not why and kind == "ats-parsed":
+            j = parse(r, site, cu)
+        elif not why:
+            m = metas.get(cu) or {}
+            title = (m.get("title") or "").strip()
+            if m.get("error"):
+                why = f"page could not be checked ({m['error']})"
+            elif m.get("closed"):
+                why = "posting closed / no longer open"
+            elif m.get("jobposting") and title:
+                pass
+            elif not (m.get("has_apply") and POSTING_ID.search(urlparse(cu).path + "?" + urlparse(cu).query)):
+                why = "no JobPosting data, and no posting id + apply button: not a single posting"
+            else:
+                title = m.get("h1") if m.get("h1") and ROLE_WORD.search(m.get("h1", "")) else _SITE_SUFFIX.sub("", title)
+                if not ROLE_WORD.search(title or ""):
+                    why = "page title is not a job title"
+            if not why:
+                host = _host(cu)
+                company = m.get("company") or ""
+                if not company or re.search(r"(?i)careers?|jobs?", company) and len(company) > 30:
+                    company = re.sub(r"(?i)\s*(careers?|jobs?)\s*$", "", company) or _titlecase_slug(
+                        [x for x in host.split(".") if x not in ("www", "careers", "jobs", "career", "job", "en")][0])
+                company = re.sub(r"(?i)[\s.]*(careers?|jobs?)\s*$", "", company).strip(" .-|") or host
+                title = re.split(r"\s+[|\-–]\s+", title)[0] if len(title) > 90 else title
+                loc = m.get("location") or ""
+                if not loc:
+                    lm = LOC_RX.search(f"{title} {r.get('snippet', '')}")
+                    loc = lm.group(1).title() if lm else ""
+                j = {"title": title.strip()[:140], "company": company[:80], "location": loc or "See post",
+                     "mode": "Remote" if re.search(r"(?i)remote", f"{loc} {title}") else "Onsite", "url": cu,
+                     "description": (m.get("description") or r.get("snippet", ""))[:12000], "site": host,
+                     "source": "x-ray", "posted_at": (m.get("posted") or "")[:10]}
+        raw.append({"group": g["label"], "url": r["url"], "canonical": cu if cu != r["url"] else "", "title": r.get("title", ""),
+                    "kept": not why, "reason": why or ("single posting (ATS)" if kind != "open" else
+                                                       "single posting (JobPosting data)" if (metas.get(cu) or {}).get("jobposting")
+                                                       else "single posting (job page with apply button)"),
+                    "query": r.get("query", qs[0] if qs else "")})
+        if j:
+            seen.add(cu)
+            jobs.append(j | {"group": g["label"]})
+            kept += 1
+    return kept
 
 
-SLUG_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "smartrecruiters.com")
-SUB_HOSTS = ("myworkdayjobs.com", "recruitee.com", "teamtailor.com", "personio.com", "breezy.hr", "bamboohr.com")
-SITE_WORDS = re.compile(r"(?i)\s*[|\-–·]\s*(linkedin|indeed(\.com)?|glassdoor|naukri(\.com)?|internshala|monster|"
-                        r"ziprecruiter|wellfound|built in|dice|foundit|instahyre|cutshort|seek|jobstreet|reed(\.co\.uk)?|"
-                        r"stepstone|xing|bayt|glints|remote ok|we work remotely|himalayas|remotive|jobicy)\b.*$")
-
-
-def _company_from_url(url: str) -> str:
-    p = urlparse(url)
-    host, segs = p.netloc.lower(), [s for s in p.path.split("/") if s]
-    if any(host.endswith(h) for h in SLUG_HOSTS) and segs:
-        return segs[0].replace("-", " ").title()
-    if any(host.endswith(h) for h in SUB_HOSTS):
-        return host.split(".")[0].replace("-", " ").title()
-    return ""
-
-
-def _job_from(r: dict, site: str) -> dict | None:
-    from jobs import LOC_WORDS, find_email
-    t = re.sub(r"(?i)^job application for\s+", "", r["title"]).strip()
-    t = SITE_WORDS.sub("", t).strip()
-    slug, location = _company_from_url(r["url"]), ""
-    company = slug
-    parts = [x.strip() for x in re.split(r"\s+[-–|]\s+", t) if x.strip()]
-    same = [x for x in parts if slug and _norm(x) == _norm(slug)]
-    m = re.match(r"(?i)(.+?)\s+hiring\s+(.+?)\s+in\s+(.+)$", t)
-    m2 = re.match(r"(.+?)\s+(?:at|@)\s+(.+)$", t)
-    if m:
-        company, title, location = m.group(1), m.group(2), m.group(3)
-    elif same:
-        company = same[0]
-        title = next((x for x in parts if x is not same[0]), "")
-    elif m2:
-        title, company = m2.group(1), m2.group(2)
-    else:
-        title = parts[0] if parts else ""
-        company = slug or (parts[1] if len(parts) > 1 else "")
-    title = re.sub(r"\s+", " ", title).strip(" -–|")
-    if not title or not company or len(title) > 120:
-        return None
-    text = f"{title} {r['snippet']}"
-    if not location:
-        hits = [w for words in LOC_WORDS.values() for w in words
-                if len(w) > 3 and re.search(rf"(?i)\b{re.escape(w)}\b", text)]
-        location = hits[0].title() if hits else ""
-    mode = "Remote" if re.search(r"(?i)\bremote\b", text) else "Hybrid" if re.search(r"(?i)\bhybrid\b", text) else "Onsite"
-    return dict(title=title, company=company.strip(), location=location or "See post", mode=mode, url=r["url"],
-                description=r["snippet"], email=find_email(r["snippet"], "x-ray"), source=f"x-ray · {_domain(site)}",
-                type_hint="", posted_at="", website="")
-
-
-def run_jobs(roles, locations, keywords, prog) -> tuple[list[dict], dict]:
-    cfg = conf()
-    drop = cfg.get("default_drop", r"/search")
-    base = _base(roles, keywords)
+def run(keywords: str, roles: list[str], locations: list[str], prog=lambda f, m: None, on_group=None) -> dict:
+    """Search every selected group. Returns jobs, a raw log of every URL (kept or dropped + reason) and per-group status."""
+    loc = next((l for l in locations if l != "Global"), "")
+    text = query_text(keywords, roles, loc)
     groups = groups_for(locations)
-    out, status, seen = [], {}, set()
-    for i, (gid, g) in enumerate(groups.items(), 1):
-        sites = g["sites"]
+    jobs, raw, status, seen = [], [], {}, set()
+    from concurrent.futures import as_completed
+    ex = _pool(3)
+    futs = {ex.submit(search_group, text, g): gid for gid, g in groups.items()}
+    prog(0.02, f"searching {len(groups)} groups: " + ", ".join(g["label"] for g in groups.values()))
+    for i, f in enumerate(as_completed(futs), 1):
+        gid = futs[f]
+        g = groups[gid]
+        sites = g.get("sites") or {}
+        n_before = len(jobs)
         try:
-            res, prov = search(f"{base} job", list(sites), f"({base}) {_site_or(list(sites))}")
+            res, eng, qs = f.result()
         except SearchError as e:
-            status[g["label"]] = f"failed: {str(e)[:80]}"
-            prog(i / len(groups), f"{g['label']}: failed")
+            status[gid] = {"label": g["label"], "engine": "", "results": 0, "kept": 0, "error": str(e)[:300]}
+            raw.append({"group": g["label"], "url": "", "title": "", "kept": False, "reason": f"search failed: {e}"})
+            continue
+        if g.get("open"):
+            kept = _run_open(g, res, qs, raw, jobs, seen)
+            status[gid] = {"label": g["label"], "engine": eng, "results": len(res), "kept": kept, "error": "", "queries": qs}
+            prog(i / len(groups), f"{g['label']}: {kept} postings from {len(res)} results ({eng})")
+            if on_group:
+                on_group(jobs[n_before:])
             continue
         kept = 0
+        need = {}
+        # a posting on any known site counts, whichever group's search found it (e.g. in.linkedin.com from India)
+        sites = {**{d: r for gg in conf().get("groups", {}).values() for d, r in (gg.get("sites") or {}).items()}, **sites}
         for r in res:
-            site = _site_of(r["url"], sites)
-            if not site or r["url"] in seen or not _is_job(r["url"], sites[site], drop):
-                continue
-            j = _job_from(r, site)
+            site, cu, why = classify(r["url"], sites)
+            if not why and cu not in seen and not parse(r, site, cu):
+                need[cu] = r
+        metas = _page_metas(list(need))
+        for r in res:
+            site, cu, why = classify(r["url"], sites)
+            j = None
+            if not why and cu in seen:
+                why = "duplicate"
+            if not why:
+                j = parse(r, site, cu)
+                if not j and (sites.get(site) or {}).get("company"):
+                    j = parse(r | {"title": f"{r.get('title', '')} at {sites[site]['company']}"}, site, cu)
+                if not j and cu in metas:
+                    m = metas[cu]
+                    if m.get("title") and m.get("company"):
+                        j = parse({"title": f"{m['title']} at {m['company']}" + (f" in {m['location']}" if m.get("location") else ""),
+                                   "snippet": (m.get("description") or r.get("snippet", ""))[:1500], "url": r["url"],
+                                   "posted": m.get("posted", "")}, site, cu)
+                if not j:
+                    why = "could not read title/company from the result or the page" + (
+                        f" ({metas[cu]['error']})" if metas.get(cu, {}).get("error") else "")
+            raw.append({"group": g["label"], "url": r["url"], "canonical": cu if cu != r["url"] else "",
+                        "title": r.get("title", ""), "kept": not why, "reason": why or "single posting",
+                        "query": r.get("query", qs[0] if qs else "")})
             if j:
-                seen.add(r["url"])
-                out.append(j)
+                if (sites.get(site) or {}).get("company"):
+                    j["company"] = sites[site]["company"]      # one-company career site: the employer is known
+                seen.add(cu)
+                jobs.append(j | {"group": g["label"]})
                 kept += 1
-        status[g["label"]] = f"{kept} job posts of {len(res)} results ({prov})"
-        prog(i / len(groups), f"{g['label']}: {kept} job posts")
-    return out, status
-
-
-TA = '("talent acquisition" OR recruiter OR "HR" OR "people ops")'
-HM = '("engineering manager" OR "hiring manager" OR founder OR CTO OR "head of engineering")'
-PEOPLE_SETS = [("ta", "Recruiters / talent acquisition", TA, "talent acquisition recruiter HR people ops"),
-               ("hm", "Hiring managers / founders", HM, "engineering manager hiring manager founder CTO head of engineering")]
-
-
-def people_links(company: str) -> list[dict]:
-    return [{"id": k, "label": label, "url": google(f'site:linkedin.com/in {ops} "{company}"')}
-            for k, label, ops, _ in PEOPLE_SETS]
-
-
-def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
-
-
-def _mentions(company: str, text: str) -> bool:
-    c = _norm(company)
-    return len(c) >= 2 and c in _norm(text)
-
-
-NAME_OK = re.compile(r"^[A-Za-zÀ-ÿ'.\-]+(?: [A-Za-zÀ-ÿ'.\-]+){0,3}$")
-LOC_RX = [re.compile(r"(?i)location:\s*([^·|\n]{3,60})"),
-          re.compile(r"([A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+){0,2},\s*[A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+){0,2}(?:,\s*[A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+){0,2})?)\s*·")]
-
-
-def _loc(snippet: str) -> str:
-    for rx in LOC_RX:
-        m = rx.search(snippet or "")
-        if m:
-            return m.group(1).strip(" .")
-    return ""
-
-
-def _pid(url: str) -> str:
-    return hashlib.md5(url.split("?")[0].rstrip("/").lower().encode()).hexdigest()[:12]
-
-
-def _platform(url: str) -> str:
-    p = urlparse(url)
-    host, segs = p.netloc.lower().removeprefix("www."), [s for s in p.path.split("/") if s]
-    if host.endswith("linkedin.com") and segs[:1] == ["in"] and len(segs) >= 2:
-        return "linkedin"
-    if host.endswith("xing.com") and segs[:1] == ["profile"]:
-        return "xing"
-    if host == "github.com" and len(segs) == 1:
-        return "github"
-    if host in ("x.com", "twitter.com") and len(segs) == 1 and segs[0] not in ("search", "home", "explore", "i"):
-        return "x"
-    if host.endswith("wantedly.com") and segs[:1] == ["id"]:
-        return "wantedly"
-    if host.endswith(("wellfound.com",)) and segs[:1] == ["u"] or host in ("read.cv", "polywork.com"):
-        return "profile"
-    if host.endswith(("medium.com", "dev.to", "substack.com", "hashnode.dev")):
-        return "blog"
-    if host.endswith(("sessionize.com", "meetup.com", "confengine.com")):
-        return "event"
-    return "site"
-
-
-def _person(r: dict, company: str) -> dict | None:
-    url, title, snip = r["url"], r.get("title", ""), r.get("snippet", "")
-    plat = _platform(url)
-    if not _mentions(company, f"{title} {snip}"):
-        return None
-    name, role, comp = "", "", company
-    if plat in ("linkedin", "xing", "wantedly", "profile"):
-        t = re.sub(r"(?i)\s*[|·-]\s*(linkedin|xing|wantedly|wellfound|read\.cv|polywork)\s*$", "", title)
-        parts = [x.strip() for x in re.split(r"\s+[-–|]\s+", t) if x.strip()]
-        name = parts[0] if parts else ""
-        role = parts[1] if len(parts) > 1 else ""
-        comp = parts[2] if len(parts) > 2 else company
-    elif plat == "github":
-        m = re.match(r"(\S+)\s+\(([^)]+)\)", title)
-        name = m.group(2) if m else ""
-    elif plat == "x":
-        m = re.match(r"(.+?)\s+\(@\w+\)", title)
-        name = m.group(1) if m else ""
-    else:
-        m = re.search(r"\bby\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){1,2})", f"{title} {snip}")
-        name = m.group(1) if m else ""
-    name = re.sub(r"\s+", " ", name).strip()
-    if not name or not NAME_OK.match(name) or _mentions(company, name):
-        return None
-    return {"id": _pid(url), "name": name, "title": role, "company": comp or company, "location": _loc(snip),
-            "platform": plat, "url": url, "links": {plat: url}, "snippet": snip[:400], "source": url}
-
-
-def run_people(company: str) -> tuple[list[dict], list[str]]:
-    people, notes = {}, []
-    for k, label, ops, words in PEOPLE_SETS:
-        try:
-            res, prov = search(f'"{company}" {words} LinkedIn', ["linkedin.com"], f'site:linkedin.com/in {ops} "{company}"')
-        except SearchError as e:
-            notes.append(f"{label}: {e}")
-            continue
-        notes.append(f"{label}: {len(res)} results ({prov})")
-        for r in res:
-            if _platform(r["url"]) != "linkedin":
-                continue
-            p = _person(r, company)
-            if p and p["id"] not in people:
-                p["group"] = label
-                people[p["id"]] = p
-    return list(people.values()), notes
-
-
-NATIONALITY = {"India": "Indian", "Pakistan": "Pakistani", "Bangladesh": "Bangladeshi", "Nepal": "Nepali",
-               "Sri Lanka": "Sri Lankan", "China": "Chinese", "Nigeria": "Nigerian", "Kenya": "Kenyan",
-               "Brazil": "Brazilian", "Mexico": "Mexican", "Philippines": "Filipino", "Vietnam": "Vietnamese",
-               "Indonesia": "Indonesian", "Egypt": "Egyptian", "Turkey": "Turkish", "Iran": "Iranian"}
-SCORE = {"Alumni": 3, "Same role": 2, "Diaspora": 2, "Same stack": 1, "Same office": 1, "Public builder": 1}
-SENIOR_WORDS = r"(?i)\b(senior|sr\.?|staff|principal|lead|junior|jr\.?|intern(ship)?|new grad|graduate|trainee|i{1,3}|iv)\b"
-
-
-def _college(c: str) -> str:
-    return re.sub(r"\s*\(.*?\)\s*", " ", c or "").split(",")[0].strip()
-
-
-def referral_plan(job: dict, me: dict, prof: dict) -> dict:
-    desc = job.get("description", "").lower()
-    skills = [s for s in (prof or {}).get("skills", []) if s and s.lower() in desc]
-    skills = sorted(skills, key=lambda s: -desc.count(s.lower()))[:2]
-    country = (prof or {}).get("country") or ""
-    city = re.split(r"[,/;(]", job.get("location") or "")[0].strip()
-    if re.search(r"(?i)remote|anywhere|worldwide|see post|global", city):
-        city = ""
-    return {"company": job["company"], "title": job["title"],
-            "college": _college((prof or {}).get("college") or me.get("college", "")),
-            "country": country, "nationality": NATIONALITY.get(country, ""),
-            "role": re.sub(r"\s+", " ", re.sub(SENIOR_WORDS, "", job["title"])).strip(" ,-–/"),
-            "skills": skills, "my_skill": ((prof or {}).get("skills") or [""])[0], "city": city}
-
-
-def _people_domains(free: bool = False) -> list[str]:
-    src = conf().get("people_sources", {})
-    return [d for k, ds in src.items() for d in ds if free or k != "maimai"]
-
-
-CORE_PEOPLE = ["linkedin.com/in", "xing.com/profile", "github.com", "x.com", "wellfound.com/u", "read.cv",
-               "medium.com", "dev.to"]
-BUILDER_SITES = ["github.com", "dev.to", "medium.com", "substack.com", "hashnode.dev"]
-
-
-def referral_sets(p: dict) -> list[dict]:
-    c, sets = p["company"], []
-    if p["college"]:
-        sets.append({"id": "alumni", "label": "Alumni", "q": q(c, p["college"])})
-    if p["country"]:
-        nat = f' OR "{p["nationality"]}"' if p["nationality"] else ""
-        sets.append({"id": "diaspora", "label": "Diaspora", "q": f'"{c}" ("{p["country"]}"{nat})' + (f' "{p["city"]}"' if p["city"] else "")})
-    if p["role"]:
-        sets.append({"id": "role", "label": "Same role", "q": f'"{c}" ("{p["role"]}" OR "{p["title"]}")'})
-    if p["skills"]:
-        sets.append({"id": "stack", "label": "Same stack", "q": q(c, *p["skills"])})
-    if p["city"]:
-        sets.append({"id": "office", "label": "Same office", "q": q(c, p["city"])})
-    sets.append({"id": "builders", "label": "Public builders", "q": q(c, p["my_skill"]), "sites": BUILDER_SITES})
-    for s in sets:
-        s["url"] = google(f'{s["q"]} {_site_or(s.get("sites") or CORE_PEOPLE)}')
-    sets.append({"id": "maimai", "label": "Maimai (China)", "q": q(c), "url": google(f'site:maimai.cn "{c}"')})
-    return sets
-
-
-def _tags(person: dict, p: dict) -> list[str]:
-    text = f"{person['title']} {person['snippet']}".lower()
-    loc = person["location"].lower()
-    tags = []
-    if p["college"] and p["college"].lower() in text:
-        tags.append("Alumni")
-    words = [w.lower() for w in (p["country"], p["nationality"]) if w]
-    if words and loc and any(w in text for w in words) and p["country"].lower() not in loc:
-        tags.append("Diaspora")
-    if p["role"] and p["role"].lower() in text:
-        tags.append("Same role")
-    if any(s.lower() in text for s in p["skills"]):
-        tags.append("Same stack")
-    if p["city"] and p["city"].lower() in f"{text} {loc}":
-        tags.append("Same office")
-    if person["platform"] in ("github", "blog", "x", "event"):
-        tags.append("Public builder")
-    return tags
-
-
-def run_referrers(job: dict, p: dict, known_names: set[str], company_domain: str) -> tuple[list[dict], list[str]]:
-    c = p["company"]
-    doms = _people_domains()
-    calls = []
-    a = [x for x in (p["college"], p["country"], p["nationality"]) if x]
-    if a:
-        calls.append(("Alumni / diaspora", f'"{c}" ' + " OR ".join(f'"{x}"' for x in a), doms))
-    b = [x for x in ([p["role"], p["title"]] + p["skills"]) if x]
-    if b:
-        calls.append(("Same role / stack", f'"{c}" ' + " OR ".join(f'"{x}"' for x in b), doms))
-    if p["city"]:
-        calls.append(("Same office", q(c, p["city"]), doms))
-    calls.append(("Public builders", f'"{c}" {p["my_skill"]} engineer'.strip(),
-                  BUILDER_SITES + ([company_domain] if company_domain else [])))
-    found: dict[str, dict] = {}
-    notes = []
-    for label, text, domains in calls[:4]:
-        gq = f"{text} {_site_or([d for d in domains if d in CORE_PEOPLE + BUILDER_SITES] or CORE_PEOPLE)}"
-        try:
-            res, prov = search(text, domains, gq)
-        except SearchError as e:
-            notes.append(f"{label}: {e}")
-            continue
-        notes.append(f"{label}: {len(res)} results ({prov})")
-        for r in res:
-            person = _person(r, c)
-            if not person:
-                continue
-            person["tags"] = _tags(person, p)
-            key = _norm(person["name"]) + "|" + _norm(c)
-            if _norm(person["name"]) in known_names:
-                continue
-            if key in found:
-                f = found[key]
-                f["links"].update(person["links"])
-                f["tags"] = sorted(set(f["tags"]) | set(person["tags"]), key=list(SCORE).index)
-                f["title"] = f["title"] or person["title"]
-                f["location"] = f["location"] or person["location"]
-                f["sources"].append(person["url"])
-            else:
-                person["sources"] = [person["url"]]
-                found[key] = person
-    out = list(found.values())
-    for x in out:
-        x["score"] = sum(SCORE[t] for t in x["tags"])
-        x["country"] = (x["location"].split(",")[-1].strip() if x["location"] else "")
-    out.sort(key=lambda x: (-x["score"], x["name"]))
-    return out[:15], notes
-
-
-def guess_emails(name: str, domain: str) -> dict:
-    parts = [re.sub(r"[^a-z]", "", w.lower()) for w in name.split()]
-    parts = [w for w in parts if w]
-    if not parts or not domain:
-        return {"domain": domain, "mx": False, "guesses": [], "note": "Need a name and the company's website domain"}
-    first, last = parts[0], parts[-1] if len(parts) > 1 else ""
-    pats = [f"{first}.{last}", f"{first}", f"{first[0]}{last}", f"{first}{last}", f"{first}_{last}", f"{first}{last[:1]}"] \
-        if last else [first]
-    mx = False
+        status[gid] = {"label": g["label"], "engine": eng, "results": len(res), "kept": kept, "error": "",
+                       "queries": qs}
+        prog(i / len(groups), f"{g['label']}: {kept} postings from {len(res)} results ({eng})")
+        if on_group:
+            on_group(jobs[n_before:])
+    ex.shutdown(wait=False)
     try:
-        j = httpx.get("https://dns.google/resolve", params={"name": domain, "type": "MX"}, timeout=10).json()
-        mx = any(a.get("type") == 15 for a in j.get("Answer", []))
-    except (httpx.HTTPError, ValueError):
+        (user_dir() / "xray_raw.json").write_text(json.dumps({"at": time.time(), "query": text, "raw": raw,
+                                                               "status": status}), encoding="utf-8")
+    except OSError:
         pass
-    return {"domain": domain, "mx": mx, "guesses": [f"{x}@{domain}" for x in dict.fromkeys(pats)],
-            "note": "UNVERIFIED guesses from common name patterns. " +
-                    ("The domain accepts email (MX found)." if mx else "No mail server (MX) found for this domain.")}
+    return {"jobs": jobs, "raw": raw, "status": status, "query": text,
+            "free": engines()[0] == "free"}

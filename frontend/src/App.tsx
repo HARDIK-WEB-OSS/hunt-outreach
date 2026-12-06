@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { DEMO, GITHUB_URL, api, errText, type Account, type Me } from "@/api";
 import { AuthScreen, ResetScreen } from "@/components/hunt/auth";
-import { HuntDashboard } from "@/components/hunt/hunt-dashboard";
+import { FeedApp } from "@/components/hunt/feed-app";
 import { Wizard } from "@/components/hunt/wizard";
 import { ThemeToggle } from "@/components/hunt/theme-toggle";
 
@@ -39,7 +39,7 @@ function Screen() {
   if (!me.user.onboarded) {
     return <>{corner}<Wizard me={me} account={me.user} setAccount={setAccount} onFinish={load} onLogout={logout} /></>;
   }
-  return <HuntDashboard me={me} account={me.user} setAccount={setAccount} onLogout={logout} />;
+  return <FeedApp me={me} account={me.user} setAccount={setAccount} onLogout={logout} />;
 }
 
 export default function App() {

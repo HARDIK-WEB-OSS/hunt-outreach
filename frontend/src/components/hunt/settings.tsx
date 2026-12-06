@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { ProfileForm } from "@/components/hunt/profile-form";
 import { PasswordChecklist, passwordOk } from "@/components/hunt/password-rules";
 import { GmailHelp, OPTIONAL_KEYS, SecretRow } from "@/components/hunt/secrets";
+import { ExtensionPanel } from "@/components/hunt/extension-panel";
+import { AnswerBank } from "@/components/hunt/answer-bank";
 
 export function SettingsView({ me, account, setAccount, onDeleted }: {
   me: Me; account: Account; setAccount: (a: Account) => void; onDeleted: () => void;
@@ -43,6 +45,8 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
           <ProfileForm account={account} onChange={setAccount} />
         </div>
 
+        <AnswerBank />
+
         <div className="hx-panel">
           <h2>Sending</h2>
           <GmailHelp link={me.links.GMAIL_APP_PASSWORD} />
@@ -61,11 +65,13 @@ export function SettingsView({ me, account, setAccount, onDeleted }: {
           {OPTIONAL_KEYS.map((k) => <SecretRow key={k} name={k} account={account} link={me.links[k]} onChange={setAccount} />)}
         </div>
 
+        <ExtensionPanel />
+
         <ChangePassword email={account.email} />
 
         <div className="hx-panel hx-danger">
           <h2>Delete my account and all data</h2>
-          <p className="hx-help">Deletes your login, resume, jobs, drafts, contacts, sent log and every saved key from this server. This can't be undone.</p>
+          <p className="hx-help">Deletes your login, resume, jobs, applications, screenshots, answer bank, browser profile, drafts, sent log and every saved key from this server. This can't be undone.</p>
           {confirm ? (
             <div className="hx-row">
               <Input type="password" placeholder="Your password" value={pw} onChange={(e) => setPw(e.target.value)} className="hx-input hx-input--short" />

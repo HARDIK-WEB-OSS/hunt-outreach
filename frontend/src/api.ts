@@ -1,16 +1,15 @@
-
 export type Profile = {
-  name?: string; gmail?: string; phone?: string; linkedin?: string; github?: string;
-  college?: string; grad_year?: string; resume_url?: string;
+  name?: string; gmail?: string; phone?: string; linkedin?: string; github?: string; website?: string;
+  college?: string; degree?: string; major?: string; grad_year?: string; city?: string; country?: string;
+  authorized_countries?: string; resume_url?: string;
 };
-export type SecretName =
-  | "GMAIL_APP_PASSWORD" | "GROQ_API_KEY" | "GEMINI_API_KEY" | "ADZUNA_APP_ID" | "ADZUNA_APP_KEY"
-  | "GITHUB_TOKEN" | "HUNTER_API_KEY" | "TAVILY_API_KEY" | "SERPAPI_KEY";
+export type SecretName = "GMAIL_APP_PASSWORD" | "GROQ_API_KEY" | "GEMINI_API_KEY" | "TAVILY_API_KEY" | "SERPAPI_KEY"
+  | "HUNTER_API_KEY" | "ZEROBOUNCE_API_KEY" | "GITHUB_TOKEN";
 export type Account = {
   email: string; profile: Profile; secrets: Record<SecretName, boolean>; test_ok: boolean; onboarded: boolean;
 };
 export type Me = {
-  user: Account | null; mode: "local" | "hosted" | "demo"; autofill: boolean; signup: boolean;
+  user: Account | null; mode: "local" | "hosted" | "demo"; apply: boolean; signup: boolean;
   links: Record<SecretName, string>;
 };
 export type Task = {
@@ -20,50 +19,85 @@ export type Task = {
 export type CandidateProfile = {
   name?: string; degree?: string; grad_year?: number | null; years_experience?: number; skills?: string[];
 };
+export type XrayGroup = { label: string; engine: string; results: number; kept: number; error: string; queries?: string[] };
+export type SourceStatus = {
+  "x-ray"?: { at: string; query: string; groups: Record<string, XrayGroup>; found: number; added: number; duplicate: number; hidden: number };
+  boards?: { at: string; companies: number; from_cache?: number; fetched: number; jobs_on_boards: number; matching: number; failed: number;
+    not_reached_in_time: number; secs: number; added: number; duplicate: number; hidden: number };
+  pasted?: { at: string; added: number; duplicate: number; hidden: number; rejected: { url: string; reason: string }[] };
+  alerts?: { at: string; emails_scanned: number; alert_emails: number; links: number; kept: number;
+    rejected: Record<string, number>; added: number; duplicate: number; hidden: number };
+};
+export type Filters = { keywords: string; roles: string[]; locations: string[]; modes: string[]; hide_locked: boolean; watch: boolean };
 export type AppState = {
-  resume_name: string; profile: CandidateProfile | null; profile_note: string; status: Record<string, string>;
-  fetch_secs: number; jobs: number; short: number; drafts: number; hidden: number; referrals: number;
-  filters: Partial<SearchReq>; tasks: Task[];
-  sent_today: number; cap_today: number; applied_today: number; applied: number; sent: number; account: Account;
+  resume_name: string; profile: CandidateProfile | null; profile_note: string; status: SourceStatus;
+  inbox: number; hidden: number; drafts: number; filters: Partial<Filters>; apply_mode: "review" | "auto";
+  tasks: Task[]; xray_engine: "tavily" | "serpapi" | "free";
+  sent_today: number; cap_today: number; applied_today: number; apply_cap: number; account: Account;
 };
 export type JobRow = {
-  key: string; score: number; title: string; company: string; location: string; mode: string; eligibility: string;
-  source: string; url: string; posted: string; snippet: string; big: boolean; applied: boolean; shortlisted: boolean;
-  email: string; email_src: string; contact_checked: boolean; roles_at_company: number; ats: string; drafted: boolean;
+  key: string; title: string; company: string; location: string; mode: string; site: string; source: string;
+  url: string; score: number; eligibility: string; email: string; snippet: string; posted: string; posted_how: "post" | "search" | "alert" | ""; dating: boolean; found_at: string; ats: string;
+  app: { status: string; id: string } | null;
 };
+export type HiddenRow = Omit<JobRow, "snippet" | "posted" | "posted_how" | "dating" | "found_at" | "ats" | "app"> & { reason: string };
+export type RawRow = { group: string; url: string; canonical?: string; title: string; kept: boolean; reason: string; query?: string };
+export type RawResults = { at?: number; query: string; raw: RawRow[]; status: Record<string, XrayGroup> };
+export type GoogleLink = { group: string; label: string; url: string };
+export type Needs = {
+  id: string; kind: "captcha" | "login" | "question" | "salary_visa" | "review" | "handover" | "error";
+  question: string; options: string[]; detail: string; screenshot: string;
+  job: { key: string; title: string; company: string; url: string }; since: number;
+};
+export type BotStatus = {
+  running: boolean; mode: "review" | "auto"; queue: { key: string; title: string; company: string; url: string }[];
+  current: { id: string; status: string; ats?: string; apply_url?: string; log?: string[]; filled?: string[]; screenshot?: string } | null;
+  needs: Needs | null; message: string; fails: number; today: number; cap: number; next_in: number;
+};
+export type Application = {
+  id: string; job_key: string; company: string; title: string; url: string; apply_url: string; ats: string; mode: string;
+  status: string; created_at: string; finished_at: string; screenshot: string; confirm_shot: string; error: string;
+  log: string[]; filled: string[]; cover_letter: string; contact_email: string; draft: boolean;
+};
+export type AnswerItem = { id: string; q: string; a: string; updated: number };
 export type Draft = {
-  id: string; kind: "email" | "referral"; job: { key: string; title: string; company: string; location: string; url: string; source: string; score: number };
+  id: string; kind: "email"; job: { key: string; title: string; company: string; url: string; location: string; source: string };
   to?: string; to_source?: string; subject?: string; body?: string; issues?: string[]; error?: string;
-  evidence?: [string, string][]; model?: string; approve: boolean; queued?: boolean; created?: string;
-  links?: Record<string, string>; guessed?: boolean;
+  evidence?: [string, string][]; model?: string; queued?: boolean; created?: string;
 };
-export type SearchReq = { roles: string[]; locations: string[]; modes: string[]; keywords: string; hide_locked: boolean };
 export type SentRow = {
   status: string; sent_at: string | null; created_at: string; email: string; company: string; title: string | null;
-  url: string | null; subject: string; replied: number; bounced: number; error: string | null;
-};
-export type AppliedRow = { company: string; title: string; url: string; applied_at: string; replied: number };
-export type Hidden = {
-  mine: { key: string; title: string; company: string; url: string; date: string }[];
-  filtered: { title: string; company: string; location: string; url: string; reason: string }[];
-  filtered_total: number; summary: string;
+  subject: string; replied: number; bounced: number; error: string | null;
 };
 
-export type XLink = { group?: string; id?: string; label: string; url: string; q?: string };
-export type Quota = { tavily: { left: number | null; limit: number | null } | null;
-  serpapi: { left: number | null; limit: number | null } | null; auto: boolean; used_this_month: Record<string, number> };
-export type Person = { id: string; name: string; title: string; company: string; location: string; platform: string;
-  url: string; links: Record<string, string>; snippet: string; source: string; group?: string; tags?: string[];
-  score?: number; country?: string; sources?: string[] };
-export type PeopleData = { people: Person[]; referrers: Person[]; notes: string[];
-  job: { key: string; title: string; company: string; url: string };
-  plan: { college: string; country: string; role: string; skills: string[]; city: string };
-  people_links: XLink[]; referrer_links: XLink[] };
-export type Guess = { domain: string; mx: boolean; guesses: string[]; note: string };
-export type NoteDraft = { note?: string; followup?: string; message?: string; kind?: string; issues?: string[]; error?: string; model?: string };
-export type RefItem = { id: string; name: string; title: string; company: string; job: string; job_url: string;
-  platform: string; profile: string; country: string; contacted: string; follow_up: string;
-  status: "Requested" | "Accepted" | "Referred" | "No reply" };
+export type ColdRow = {
+  id: string; company: string; domain: string; source: string; status: string; error: string; added: string; updated: string;
+  fit: number | null; what: string; to: string; to_status: string; subject: string; people: number; contacts: number;
+  job: string; sent_at: string | null; followup: boolean; blocks: number; warns: number;
+};
+export type ColdContact = { email: string; name: string; title: string; source: string; url: string; status: string; verify_note?: string };
+export type ColdCheck = { level: "block" | "warn" | "ok"; msg: string };
+export type ColdLead = {
+  id: string; company: string; domain: string; domain_how?: string; source: string; status: string; error: string;
+  job: { title: string; url: string } | null; log: string[];
+  fit: { score: number; reason: string } | null;
+  research: { what_they_do: string; goals: string; recent: string; tech: string[]; hiring: string; angle: string;
+    facts: { quote: string; url: string; about: string }[]; pages: { url: string; title: string }[]; model: string } | null;
+  people: { name: string; title: string; url: string; source: string }[];
+  contacts: ColdContact[];
+  draft: { to: string; greeting: string; subject: string; body: string; issues: string[]; evidence: [string, string][];
+    model: string; similarity: number; checks: ColdCheck[]; queued?: boolean; sent_at?: string | null; send_error?: string } | null;
+  followup: { body: string; subject: string; queued?: boolean; issues: string[] } | null;
+};
+
+export type PersonRow = {
+  lead_id: string; company: string; domain: string; what: string; fit: number | null; name: string; title: string;
+  url: string; source: string; email: string; email_status: string; decision: string; is_recipient: boolean;
+};
+
+export type ExtInfo = { has_token: boolean; cap: number; used_today: number; caps: number[] };
+export type ImportResult = { rows: number; imported: number; companies: number; skipped: string[]; verified: number;
+  invalid: number; over_limit: number; unchecked: number };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -96,6 +130,9 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 const enc = encodeURIComponent;
+type T = { task: string };
+
+export const shotUrl = (name: string) => (DEMO ? "" : `/api/apply/shot/${enc(name)}`);
 
 export const api = {
   me: () => req<Me>("GET", "/api/me"),
@@ -119,47 +156,67 @@ export const api = {
   pasteResume: (text: string) => { const f = new FormData(); f.append("text", text); return req<AppState>("POST", "/api/resume", f); },
   task: (id: string) => req<Task>("GET", `/api/tasks/${id}`),
 
-  search: (q: SearchReq) => req<{ task: string }>("POST", "/api/search", q),
+  xray: (f: Filters) => req<T>("POST", "/api/xray", f),
+  xrayRaw: () => req<RawResults>("GET", "/api/xray/raw"),
+  xrayLocations: () => req<string[]>("GET", "/api/xray/locations"),
+  googleLinks: (f: Filters) => req<GoogleLink[]>("GET",
+    `/api/xray/google?keywords=${enc(f.keywords)}&roles=${enc(f.roles.join(","))}&locations=${enc(f.locations.join(","))}`),
+  boards: (keywords: string, roles: string[], modes: string[], watch: boolean) => req<T>("POST", "/api/boards", { keywords, roles, modes, watch }),
+  pasteLinks: (text: string) => req<T>("POST", "/api/links", { text }),
+  alerts: (days: number) => req<T>("POST", "/api/alerts", { days }),
+
   jobs: () => req<JobRow[]>("GET", "/api/jobs"),
-  shortlist: (keys: string[], on: boolean) => req("POST", `/api/shortlist/${on ? "add" : "remove"}`, { keys }),
-  hide: (keys: string[]) => req("POST", "/api/hide", { keys }),
-  unhide: (keys: string[]) => req("POST", "/api/unhide", { keys }),
-  hidden: () => req<Hidden>("GET", "/api/hidden"),
-  applied: (keys: string[]) => req<{ marked: number }>("POST", "/api/applied", { keys }),
-  links: (q: SearchReq) => req<Record<string, string>>("GET",
-    `/api/links?roles=${enc(q.roles.join(","))}&locations=${enc(q.locations.join(","))}&modes=${enc(q.modes.join(","))}&keywords=${enc(q.keywords)}`),
+  hidden: () => req<HiddenRow[]>("GET", "/api/jobs/hidden"),
+  hide: (keys: string[]) => req("POST", "/api/jobs/hide", { keys }),
+  unhide: (keys: string[]) => req("POST", "/api/jobs/unhide", { keys }),
+  clearInbox: () => req("POST", "/api/jobs/clear"),
+  setJobEmail: (key: string, email: string) => req("PUT", `/api/jobs/${enc(key)}/email`, { email }),
 
-  findContacts: (companies: string[]) => req<{ task: string }>("POST", "/api/contacts/find", { companies }),
-  setContact: (company: string, email: string) => req("PUT", "/api/contacts", { company, email }),
+  apply: (keys: string[], mode?: string) => req<{ queued: number; mode: string }>("POST", "/api/apply", { keys, mode: mode ?? "" }),
+  botStatus: () => req<BotStatus>("GET", "/api/apply/status"),
+  respond: (action: string, answer = "", save = true) => req("POST", "/api/apply/respond", { action, answer, save }),
+  stopBot: () => req("POST", "/api/apply/stop"),
+  unqueue: (keys: string[]) => req("POST", "/api/apply/remove", { keys }),
+  setMode: (mode: "review" | "auto") => req<{ mode: string }>("PUT", "/api/apply/mode", { mode }),
+  applications: () => req<Application[]>("GET", "/api/applications"),
 
-  draftJobs: (keys: string[]) => req<{ task: string }>("POST", "/api/drafts/jobs", { keys }),
+  answers: () => req<AnswerItem[]>("GET", "/api/answers"),
+  addAnswer: (q: string, a: string) => req<AnswerItem>("POST", "/api/answers", { q, a }),
+  editAnswer: (id: string, q: string, a: string) => req<AnswerItem>("PUT", `/api/answers/${enc(id)}`, { q, a }),
+  delAnswer: (id: string) => req("DELETE", `/api/answers/${enc(id)}`),
+
+  followup: (appId: string, email = "") => req<T>("POST", `/api/followup/${enc(appId)}`, { email }),
   drafts: () => req<Draft[]>("GET", "/api/drafts"),
-  editDraft: (id: string, e: Partial<Pick<Draft, "to" | "subject" | "body" | "approve">>) => req<Draft>("PUT", `/api/drafts/${enc(id)}`, e),
+  editDraft: (id: string, e: Partial<Pick<Draft, "to" | "subject" | "body">>) => req<Draft>("PUT", `/api/drafts/${enc(id)}`, e),
   deleteDraft: (id: string) => req("DELETE", `/api/drafts/${enc(id)}`),
-  regenerate: (id: string) => req<{ task: string }>("POST", `/api/drafts/${enc(id)}/regenerate`),
-
-  send: (ids: string[] = [], confirm_guessed = false) => req<{ queued: number; skipped: string[]; task: string }>("POST", "/api/send", { ids, confirm_guessed }),
+  send: (ids: string[]) => req<{ queued: number; skipped: string[]; task: string }>("POST", "/api/send", { ids }),
   stopSend: () => req("POST", "/api/send/stop"),
   sendlog: () => req<{ log: string; errors: string[] }>("GET", "/api/sendlog"),
-  sync: () => req<{ task: string }>("POST", "/api/sync"),
-  history: () => req<{ sent: SentRow[]; applied: AppliedRow[] }>("GET", "/api/history"),
+  sync: () => req<T>("POST", "/api/sync"),
+  sent: () => req<SentRow[]>("GET", "/api/sent"),
 
-  xrayQuota: () => req<Quota>("GET", "/api/xray/quota"),
-  xrayJobLinks: (q: SearchReq) => req<XLink[]>("GET",
-    `/api/xray/jobs/links?roles=${enc(q.roles.join(","))}&locations=${enc(q.locations.join(","))}&keywords=${enc(q.keywords)}`),
-  xrayJobs: (q: SearchReq) => req<{ task: string }>("POST", "/api/xray/jobs", q),
-  people: (key: string) => req<PeopleData>("GET", `/api/xray/people/${enc(key)}`),
-  findPeople: (key: string) => req<{ task: string }>("POST", `/api/xray/people/${enc(key)}`),
-  findReferrers: (key: string) => req<{ task: string }>("POST", `/api/xray/referrers/${enc(key)}`),
-  linkedinNote: (key: string, person_id: string) => req<NoteDraft>("POST", "/api/xray/note", { key, person_id }),
-  referralDraft: (key: string, person_id: string) => req<NoteDraft>("POST", "/api/xray/referral-draft", { key, person_id }),
-  guessEmail: (key: string, person_id: string) => req<Guess>("POST", "/api/xray/guess", { key, person_id }),
-  draftGuess: (key: string, person_id: string, email: string) => req<{ task: string }>("POST", "/api/xray/guess/draft", { key, person_id, email }),
-  referrals: () => req<RefItem[]>("GET", "/api/referrals"),
-  addReferral: (key: string, person_id: string, platform = "") => req<RefItem>("POST", "/api/referrals", { key, person_id, platform }),
-  setReferral: (id: string, status: RefItem["status"]) => req<RefItem>("PUT", `/api/referrals/${enc(id)}`, { status }),
-  deleteReferral: (id: string) => req("DELETE", `/api/referrals/${enc(id)}`),
-  autofill: (key: string) => req<{ task: string }>("POST", `/api/autofill/${enc(key)}`),
+  cold: () => req<ColdRow[]>("GET", "/api/cold"),
+  coldLead: (id: string) => req<ColdLead>("GET", `/api/cold/${enc(id)}`),
+  coldAdd: (source: string, text = "", limit = 40) => req<T>("POST", "/api/cold/add", { source, text, limit }),
+  coldProcess: (ids: string[], redo = false) => req<T>("POST", "/api/cold/process", { ids, redo }),
+  coldStop: () => req("POST", "/api/cold/stop"),
+  coldEdit: (id: string, e: { to?: string; subject?: string; body?: string; greeting?: string; status?: string; followup_body?: string }) =>
+    req<ColdLead>("PUT", `/api/cold/${enc(id)}`, e),
+  coldDelete: (id: string) => req("DELETE", `/api/cold/${enc(id)}`),
+  coldRewrite: (id: string, to = "", note = "") => req<T>("POST", `/api/cold/${enc(id)}/rewrite`, { to, note }),
+  coldTest: (id: string, to: string) => req("POST", `/api/cold/${enc(id)}/test`, { to }),
+  coldSend: (ids: string[], confirm_unverified: boolean) =>
+    req<{ queued: number; skipped: string[]; task: string }>("POST", "/api/cold/send", { ids, confirm_unverified }),
+  coldImport: (text: string) => req<T>("POST", "/api/cold/import", { text }),
+  extInfo: () => req<ExtInfo>("GET", "/api/ext"),
+  extToken: () => req<{ token: string }>("POST", "/api/ext/token"),
+  extRevoke: () => req("DELETE", "/api/ext/token"),
+  extCap: (cap: number) => req<ExtInfo>("PUT", "/api/ext/cap", { cap }),
+  coldPeople: () => req<PersonRow[]>("GET", "/api/cold-people"),
+  coldPerson: (id: string, name: string, decision: string) =>
+    req<{ ok: boolean; email: string; recipient: boolean }>("POST", `/api/cold/${enc(id)}/person`, { name, decision }),
+  coldFollowups: () => req<T>("POST", "/api/cold/followups"),
+  coldFollowupSend: (id: string) => req<T>("POST", `/api/cold/${enc(id)}/followup/send`),
 };
 
 export async function waitTask(id: string, onProgress?: (t: Task) => void): Promise<Task> {

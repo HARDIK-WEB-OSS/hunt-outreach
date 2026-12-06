@@ -14,9 +14,9 @@ PY=.venv/bin/python
 echo "Installing Python packages..."
 "$PY" -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
-echo "Installing the Playwright browser for Auto-fill apply..."
+echo "Installing the Playwright browser for the apply bot..."
 if ! "$PY" -m playwright install chromium; then
-  echo "WARNING: Playwright browser install failed. Everything works except Auto-fill apply."
+  echo "WARNING: Playwright browser install failed. Everything works except the apply bot."
   echo "On Linux you may also need: $PY -m playwright install-deps chromium"
 fi
 

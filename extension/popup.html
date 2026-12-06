@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header><b>Hunt</b><span id="quota"></span></header>
+
+  <section id="setup" hidden>
+    <p>Connect this extension to your Hunt. In Hunt open <b>Settings → Browser extension</b>, click <b>Create token</b> and paste it here.</p>
+    <label>Hunt address<input id="server" placeholder="http://127.0.0.1:8765" /></label>
+    <label>Token<input id="token" placeholder="1.xxxxxxxx" /></label>
+    <button id="connect" class="primary">Connect</button>
+  </section>
+
+  <section id="form" hidden>
+    <div class="seg"><button data-kind="person" class="on">Person</button><button data-kind="company">Company</button></div>
+    <label class="p">Name<input id="name" /></label>
+    <label class="p">Role<input id="title" /></label>
+    <label>Company<input id="company" /></label>
+    <label>Company website<input id="company_url" placeholder="acme.com" /></label>
+    <label>Emails on this page<input id="emails" placeholder="none found" /></label>
+    <button id="save" class="primary">Save to Hunt</button>
+    <p class="fine">Reads only this tab, only now. It never opens pages or visits profiles by itself, and your daily limit is set in Hunt.</p>
+    <button id="disconnect" class="link">Disconnect</button>
+  </section>
+
+  <p id="msg"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

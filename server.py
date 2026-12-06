@@ -2,11 +2,9 @@ import json
 import os
 import re
 import threading
-import time
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
@@ -15,19 +13,20 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import accounts
-import autofill
+import answers
+import applybot
 import candidate
+import cold
 import drafts
-import finder
 import jobs
 import keytests
 import mailer as mail
-import notes
+import sources
 import worker
 import xray
 from hunt import db, mailer as hmailer
 from hunt.config import ROOT, settings
-from userctx import CURRENT, User, submit
+from userctx import CURRENT, User
 
 MODE = (os.environ.get("APP_MODE") or "local").strip().lower()
 HOST = os.environ.get("HOST") or ("0.0.0.0" if MODE == "hosted" else "127.0.0.1")
@@ -36,16 +35,25 @@ ALLOW_SIGNUP = (os.environ.get("ALLOW_SIGNUP") or "true").lower() != "false"
 COOKIE_SECURE = (os.environ.get("COOKIE_SECURE") or ("true" if MODE == "hosted" else "false")).lower() == "true"
 DIST = Path(os.environ.get("UI_DIR") or ROOT / "frontend" / "dist")
 COOKIE = "hunt_session"
-BATCH = 25
 EMAIL_RE = re.compile(r"^[\w.%+-]+@[\w-]+(\.[\w-]+)+$")
-AUTOFILL = MODE == "local"
+APPLY = MODE == "local"
 
 accounts.fernet()
 app = FastAPI(title="Hunt", docs_url=None, redoc_url=None, openapi_url=None)
 
 
+EXT_ORIGIN = re.compile(r"^(chrome|moz)-extension://[a-z0-9-]+$")
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
+    origin = request.headers.get("origin", "")
+    ext = request.url.path.startswith("/api/ext/") and EXT_ORIGIN.match(origin)
+    if ext and request.method == "OPTIONS":          # the browser extension's CORS preflight
+        return Response(status_code=204, headers={"Access-Control-Allow-Origin": origin,
+                                                  "Access-Control-Allow-Methods": "GET, POST",
+                                                  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Hunt",
+                                                  "Access-Control-Max-Age": "600"})
     if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD") \
             and request.headers.get("x-hunt") != "1":
         return JSONResponse({"detail": "Missing X-Hunt header"}, status_code=403)
@@ -53,6 +61,8 @@ async def guard(request: Request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    if ext:
+        resp.headers["Access-Control-Allow-Origin"] = origin
     return resp
 
 
@@ -73,9 +83,10 @@ def as_user(u: User):
         CURRENT.reset(tok)
 
 
-DEFAULT = {"resume": "", "resume_name": "", "resume_file": "", "profile": None, "profile_note": "", "jobs": [],
-           "status": {}, "fetch_secs": 0, "short": [], "hidden": [], "rejected": [], "contacts": {}, "drafts": {},
-           "searched": [], "filters": {}}
+VERSION = 2
+DEFAULT = {"v": VERSION, "resume": "", "resume_name": "", "resume_file": "", "profile": None, "profile_note": "",
+           "jobs": [], "hidden": [], "status": {}, "drafts": {}, "filters": {}, "apply_mode": "review"}
+KEEP_ON_UPGRADE = ("resume", "resume_name", "resume_file", "profile", "profile_note")
 
 
 class State:
@@ -84,9 +95,15 @@ class State:
         self.lock = threading.RLock()
         self.S = json.loads(json.dumps(DEFAULT))
         try:
-            self.S.update(json.loads(self.path.read_text(encoding="utf-8")))
+            old = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            pass
+            old = {}
+        if old.get("v") == VERSION:
+            self.S.update(old)
+        else:  # v1 state held jobs from the removed feeds, referral and people data: keep only the resume
+            self.S.update({k: old[k] for k in KEEP_ON_UPGRADE if k in old})
+            for f in ("xray_cache.json", "xray_usage.json", "xray_raw.json"):
+                (u.dir / f).unlink(missing_ok=True)
 
     def save(self) -> None:
         with self.lock:
@@ -110,20 +127,6 @@ def by_key(S: dict) -> dict[str, dict]:
     return {j["key"]: j for j in S["jobs"]}
 
 
-def companies_of(S: dict) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {}
-    for j in S["jobs"]:
-        out.setdefault(j["company"], []).append(j)
-    for c, js in out.items():
-        if c not in S["contacts"] and any(j["email"] for j in js):
-            S["contacts"][c] = {"email": next(j["email"] for j in js if j["email"]), "src": "the job post"}
-    return out
-
-
-def best(js: list[dict]) -> dict:
-    return max(js, key=lambda j: j["score"])
-
-
 class Creds(BaseModel):
     email: str
     password: str
@@ -138,7 +141,7 @@ def _login_cookie(resp: Response, uid: int) -> None:
 def me(request: Request):
     uid = accounts.session_user(request.cookies.get(COOKIE))
     return {"user": accounts.public(uid) if uid and accounts.row(uid) else None, "mode": MODE,
-            "autofill": AUTOFILL, "signup": ALLOW_SIGNUP, "links": keytests.LINKS}
+            "apply": APPLY, "signup": ALLOW_SIGNUP, "links": keytests.LINKS}
 
 
 @app.post("/api/signup")
@@ -293,6 +296,7 @@ def delete_account(p: Password, request: Request, response: Response, u: User = 
     if not accounts.verify(u.email, p.password):
         raise HTTPException(401, "Wrong password")
     worker.shutdown_user(u.id)
+    applybot.bot(u, lambda: ("", None, None)).stop()
     with _slock:
         _states.pop(u.id, None)
     accounts.delete(u.id)
@@ -300,14 +304,22 @@ def delete_account(p: Password, request: Request, response: Response, u: User = 
     return {"ok": True}
 
 
+# ---------------- profile, keys, onboarding ----------------
+
 class Profile(BaseModel):
     name: str | None = None
     gmail: str | None = None
     phone: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    website: str | None = None
     college: str | None = None
+    degree: str | None = None
+    major: str | None = None
     grad_year: str | None = None
+    city: str | None = None
+    country: str | None = None
+    authorized_countries: str | None = None
     resume_url: str | None = None
 
 
@@ -376,30 +388,25 @@ def onboarded(u: User = Depends(auth)):
     return accounts.public(u.id)
 
 
-def _today_counts(u: User) -> dict:
+def _counts(u: User) -> dict:
     with as_user(u):
         con = db.connect()
         sent_today = con.execute("SELECT COUNT(*) FROM drafts WHERE status='sent' AND substr(sent_at,1,10)=?",
                                  (db.today(),)).fetchone()[0]
-        applied_today = con.execute("SELECT COUNT(*) FROM jobs WHERE applied=1 AND substr(applied_at,1,10)=?",
-                                    (db.today(),)).fetchone()[0]
-        applied = con.execute("SELECT COUNT(*) FROM jobs WHERE applied=1").fetchone()[0]
-        sent = con.execute("SELECT COUNT(*) FROM drafts WHERE kind='dashboard' AND status IN ('sent','approved','failed')"
-                           ).fetchone()[0]
         cap = hmailer.todays_cap(con, settings())
-    return {"sent_today": sent_today, "cap_today": cap, "applied_today": applied_today, "applied": applied,
-            "sent": sent}
+        applied_today = applybot.today_submitted()
+    return {"sent_today": sent_today, "cap_today": cap, "applied_today": applied_today, "apply_cap": applybot.DAILY_CAP}
 
 
 @app.get("/api/state")
 def state(u: User = Depends(auth)):
     S = st(u).S
+    with as_user(u):
+        engine = xray.engines()[0]
     return {"resume_name": S["resume_name"], "profile": S["profile"], "profile_note": S["profile_note"],
-            "status": S["status"], "fetch_secs": S["fetch_secs"], "jobs": len(S["jobs"]), "short": len(S["short"]),
-            "drafts": len(S["drafts"]), "hidden": len(S["hidden"]) + len(S["rejected"]),
-            "referrals": len(S.get("referrals", [])),
-            "filters": S["filters"], "tasks": worker.active(u.id), **_today_counts(u),
-            "account": accounts.public(u.id)}
+            "status": S["status"], "inbox": len(S["jobs"]), "hidden": len(S["hidden"]), "drafts": len(S["drafts"]),
+            "filters": S["filters"], "apply_mode": S["apply_mode"], "tasks": worker.active(u.id),
+            "xray_engine": engine, **_counts(u), "account": accounts.public(u.id)}
 
 
 @app.post("/api/resume")
@@ -447,265 +454,506 @@ def task(tid: str, u: User = Depends(auth)):
     return t
 
 
-class Search(BaseModel):
+# ---------------- Inbox ----------------
+
+HOME = {"india": "India", "united states": "US", "usa": "US", "us": "US"}
+
+
+def _home(u: User) -> str:
+    c = (u.me.get("country") or "").strip().lower()
+    if c in HOME:
+        return HOME[c]
+    return "Europe" if c in jobs.LOC_WORDS["Europe"] else (u.me.get("country") or "India")
+
+
+def _pair(j: dict) -> tuple[str, str]:
+    return re.sub(r"\W", "", j["company"].lower()), re.sub(r"\W", "", j["title"].lower())
+
+
+def ingest(u: User, found: list[dict], keywords: str = "") -> dict:
+    """Dedupe, eligibility filter (hidden with a reason, never dropped silently), match score. Returns counts."""
+    try:
+        sources.learn(found)          # employers on boards we can read directly join "Company boards"
+    except Exception:
+        pass
+    s = st(u)
+    S = s.S
+    kws = [k.strip().lower() for k in keywords.split(",") if k.strip()]
+    terms = list(dict.fromkeys(jobs.resume_terms(S["resume"]) + [k.lower() for k in (S["profile"] or {}).get("skills", [])[:20]]))
+    home = _home(u)
+    with s.lock:
+        have = {j["key"] for j in S["jobs"]} | {h["key"] for h in S["hidden"]}
+        pairs = {_pair(j) for j in S["jobs"]}
+        c = {"added": 0, "duplicate": 0, "hidden": 0}
+        for j in found:
+            j["key"] = drafts.job_key(j)
+            j.setdefault("description", "")
+            j.setdefault("site", "")
+            if j["key"] in have or _pair(j) in pairs:
+                c["duplicate"] += 1
+                continue
+            have.add(j["key"])
+            j["email"] = jobs.find_email(j["description"], "post")
+            j["eligibility"] = "Check post" if j["location"] == "See post" else jobs.eligibility(j, home)
+            j["score"] = jobs.score(j, terms, kws)
+            j["found_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            j["posted_at"] = jobs.posted_iso(j.get("posted_at"), "")
+            j["posted_how"] = (j.get("posted_how") or "post") if j["posted_at"] else ""
+            why = candidate.ineligible(j, S["profile"]) if S["profile"] else None
+            modes = S["filters"].get("modes") or []
+            if not why and modes and j.get("mode") and j["mode"] not in modes:
+                why = f"mode: {j['mode']} (you chose {', '.join(modes)})"
+            if not why and S["filters"].get("hide_locked", True) and j["eligibility"].startswith("Locked"):
+                why = f"location: {j['location'][:40]} (not open to applicants in {home})"
+            if why:
+                S["hidden"].insert(0, j | {"reason": why})
+                c["hidden"] += 1
+                continue
+            pairs.add(_pair(j))
+            S["jobs"].append(j)
+            c["added"] += 1
+        S["jobs"].sort(key=lambda j: -j["score"])
+        S["hidden"] = S["hidden"][:3000]
+    if c["added"]:
+        threading.Thread(target=fill_dates, args=(u,), daemon=True).start()
+    return c
+
+
+_dating: set[int] = set()
+
+
+def fill_dates(u: User) -> None:
+    """Read the real posting date of every job that lacks one (company API or the date the posting page declares).
+    Postings that say they are closed move to Hidden."""
+    if u.id in _dating:
+        return
+    _dating.add(u.id)
+    try:
+        s = st(u)
+        if not s.S.get("dates_v2"):        # old parser read "apply today" as "posted today": redo those dates
+            with s.lock:
+                for j in s.S["jobs"] + s.S["hidden"]:
+                    if j.get("posted_how") in (None, "", "search"):
+                        j["posted_at"] = jobs.posted_iso("", f"{j.get('title', '')} {j.get('description', '')[:600]}")
+                        j["posted_how"] = "search" if j["posted_at"] else ""
+                        j["date_checked"] = False
+                s.S["dates_v2"] = True
+            s.save()
+        todo = [j for j in s.S["jobs"] if not j.get("posted_at") and not j.get("date_checked")]
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(j):
+            try:
+                return j["key"], *sources.posting_date(j["url"])
+            except Exception:
+                return j["key"], "", False
+        with ThreadPoolExecutor(8) as ex:
+            for key, when, closed in ex.map(one, todo):
+                with s.lock:
+                    j = next((x for x in s.S["jobs"] if x["key"] == key), None)
+                    if not j:
+                        continue
+                    j["date_checked"] = True
+                    if when:
+                        j["posted_at"], j["posted_how"] = when, "post"
+                    if closed:
+                        s.S["jobs"].remove(j)
+                        s.S["hidden"].insert(0, j | {"reason": "the posting says it is closed"})
+        s.save()
+    finally:
+        _dating.discard(u.id)
+
+
+class XraySearch(BaseModel):
+    keywords: str = ""
     roles: list[str] = []
     locations: list[str] = []
-    modes: list[str] = []
-    keywords: str = ""
+    modes: list[str] = []          # Remote / Hybrid / Onsite; empty = all
     hide_locked: bool = True
+    watch: bool = False            # re-check company boards every 15 min and add new matches
 
 
-@app.post("/api/search")
-def search(q: Search, u: User = Depends(auth)):
+@app.post("/api/xray")
+def xray_run(x: XraySearch, u: User = Depends(auth)):
     s = st(u)
     if not s.S["resume"]:
         raise HTTPException(400, "Upload your resume first")
-    s.S["filters"] = q.model_dump()
+    s.S["filters"] = x.model_dump()
     s.save()
 
     def run(prog):
-        t0, rejected = time.time(), []
-        found, status = jobs.fetch(q.roles, q.locations, "Any", q.keywords, s.S["resume"], progress=prog,
-                                   only_eligible=q.hide_locked, profile=s.S["profile"], rejected=rejected)
-        if q.modes:
-            kept = [j for j in found if j["mode"] in q.modes]
-            if len(kept) < len(found):
-                status["hidden"] = (status.get("hidden", "") + f", {len(found) - len(kept)} mode").strip(", ")
-            found = kept
-        for j in found:
-            j["key"] = drafts.job_key(j)
-        hidden = {h["key"] for h in s.S["hidden"]}
-        found = [j for j in found if j["key"] not in hidden]
-        status["total"] = status.get("total", "").split(",")[0] + f", {len(found)} shown"
-        with s.lock:
-            s.S.update(jobs=found, status=status, fetch_secs=round(time.time() - t0), rejected=rejected[:2000])
-            s.S["short"] = [k for k in s.S["short"] if k in {j["key"] for j in found}]
-        return len(found)
-    return {"task": start(u, "work", "search", run)}
+        c = {"added": 0, "duplicate": 0, "hidden": 0}
+
+        def on_group(found):          # each group's jobs reach the Inbox as soon as that group is done
+            for k, v in ingest(u, found, x.keywords).items():
+                c[k] += v
+            s.save()
+        out = xray.run(x.keywords, x.roles, x.locations, prog, on_group=on_group)
+        per = {g["label"]: g for g in out["status"].values()}
+        s.S["status"]["x-ray"] = {"at": datetime.now().isoformat(timespec="seconds"), "query": out["query"],
+                                  "groups": per, "found": len(out["jobs"]), **c}
+        return {"found": len(out["jobs"]), **c, "free": out["free"]}
+    return {"task": start(u, "search", "xray", run)}
 
 
-def _posted(p: str) -> str:
-    return p[:10] if p else ""
+@app.get("/api/xray/raw")
+def xray_raw(u: User = Depends(auth)):
+    p = u.dir / "xray_raw.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"raw": [], "status": {}, "query": ""}
+
+
+@app.get("/api/xray/google")
+def xray_google(keywords: str = "", roles: str = "", locations: str = "", u: User = Depends(auth)):
+    return xray.google_links(keywords, [r for r in roles.split(",") if r], [l for l in locations.split(",") if l])
+
+
+@app.get("/api/xray/locations")
+def xray_locations(u: User = Depends(auth)):
+    return xray.conf().get("locations", [])
+
+
+class BoardSearch(BaseModel):
+    keywords: str = ""
+    roles: list[str] = []
+    modes: list[str] = []
+    watch: bool | None = None
+
+
+@app.post("/api/boards")
+def boards(b: BoardSearch, u: User = Depends(auth)):
+    s = st(u)
+    if not s.S["resume"]:
+        raise HTTPException(400, "Upload your resume first")
+    s.S["filters"] = s.S["filters"] | {"keywords": b.keywords, "roles": b.roles, "modes": b.modes} | (
+        {"watch": b.watch} if b.watch is not None else {})
+    s.save()
+
+    def run(prog):
+        found, stats = sources.fetch_boards(b.keywords, b.roles, prog)
+        c = ingest(u, found, b.keywords)
+        st(u).S["status"]["boards"] = {"at": datetime.now().isoformat(timespec="seconds"), **stats, **c}
+        return {**stats, **c}
+    return {"task": start(u, "search", "boards", run)}
+
+
+class Links(BaseModel):
+    text: str
+
+
+@app.post("/api/links")
+def paste_links(l: Links, u: User = Depends(auth)):
+    if not l.text.strip():
+        raise HTTPException(400, "Paste at least one link")
+
+    def run(prog):
+        found, rejected = sources.from_links(l.text)
+        c = ingest(u, found)
+        st(u).S["status"]["pasted"] = {"at": datetime.now().isoformat(timespec="seconds"), "rejected": rejected, **c}
+        return {**c, "rejected": rejected}
+    return {"task": start(u, "search", "links", run)}
+
+
+class Alerts(BaseModel):
+    days: int = 14
+
+
+@app.post("/api/alerts")
+def alerts(a: Alerts, u: User = Depends(auth)):
+    def run(prog):
+        found, stats = sources.from_alerts(max(1, min(a.days, 60)), prog)
+        c = ingest(u, found)
+        st(u).S["status"]["alerts"] = {"at": datetime.now().isoformat(timespec="seconds"), **stats, **c}
+        return {**stats, **c}
+    return {"task": start(u, "search", "alerts", run)}
+
+
+def _app_status(u: User) -> dict[str, dict]:
+    with as_user(u):
+        out = {}
+        for a in reversed(applybot.history(2000)):
+            out[a["job_key"]] = {"status": a["status"], "id": a["id"]}
+        return out
+
+
+JOB_OUT = ("key", "title", "company", "location", "mode", "site", "source", "url", "score", "eligibility", "email")
 
 
 @app.get("/api/jobs")
 def list_jobs(u: User = Depends(auth)):
-    s = st(u)
-    with as_user(u):
-        applied = drafts.applied_keys()
-    S = s.S
-    short = set(S["short"])
-    cos = companies_of(S)
-    out = []
-    for j in S["jobs"]:
-        ct = S["contacts"].get(j["company"], {})
-        out.append({k: j[k] for k in ("key", "score", "title", "company", "location", "mode", "eligibility", "source",
-                                      "url")} |
-                   {"posted": _posted(j.get("posted_at", "")), "snippet": re.sub(r"\s+", " ", j["description"])[:260],
-                    "big": finder.is_big(j), "applied": j["key"] in applied, "shortlisted": j["key"] in short,
-                    "email": ct.get("email", ""), "email_src": ct.get("src", ""),
-                    "contact_checked": j["company"] in S["contacts"], "roles_at_company": len(cos[j["company"]]),
-                    "ats": autofill.supported(j["url"]), "drafted": ("job:" + j["key"]) in S["drafts"]})
-    return out
+    S = st(u).S
+    if not S.get("dates_v2") or any(not j.get("posted_at") and not j.get("date_checked") for j in S["jobs"]):
+        threading.Thread(target=fill_dates, args=(u,), daemon=True).start()
+    apps = _app_status(u)
+    return [{k: j.get(k, "") for k in JOB_OUT} |
+            {"snippet": re.sub(r"\s+", " ", j.get("description", ""))[:240], "posted": j.get("posted_at") or "",
+             "posted_how": j.get("posted_how") or ("post" if j.get("posted_at") else ""),
+             "dating": not j.get("posted_at") and not j.get("date_checked"),
+             "found_at": j.get("found_at") or "",
+             "ats": applybot.ats_of(j["url"]), "app": apps.get(j["key"])} for j in S["jobs"]]
 
 
-@app.get("/api/jobs/{key}")
-def job_detail(key: str, u: User = Depends(auth)):
-    j = by_key(st(u).S).get(key)
-    if not j:
-        raise HTTPException(404)
-    return {"title": j["title"], "company": j["company"], "url": j["url"], "description": j["description"]}
+@app.get("/api/jobs/hidden")
+def hidden(u: User = Depends(auth)):
+    return [{k: j.get(k, "") for k in JOB_OUT + ("reason",)} for j in st(u).S["hidden"][:1000]]
 
 
 class Keys(BaseModel):
     keys: list[str]
 
 
-@app.post("/api/shortlist/add")
-def short_add(k: Keys, u: User = Depends(auth)):
-    s = st(u)
-    s.S["short"] = list(dict.fromkeys(s.S["short"] + [x for x in k.keys if x in by_key(s.S)]))
-    s.save()
-    return {"short": len(s.S["short"])}
-
-
-@app.post("/api/shortlist/remove")
-def short_remove(k: Keys, u: User = Depends(auth)):
-    s = st(u)
-    s.S["short"] = [x for x in s.S["short"] if x not in set(k.keys)]
-    s.save()
-    return {"short": len(s.S["short"])}
-
-
-@app.post("/api/hide")
+@app.post("/api/jobs/hide")
 def hide(k: Keys, u: User = Depends(auth)):
     s = st(u)
     with s.lock:
         keys = set(k.keys)
-        moved = [j for j in s.S["jobs"] if j["key"] in keys]
+        moved = [j | {"reason": "hidden by you"} for j in s.S["jobs"] if j["key"] in keys]
         s.S["jobs"] = [j for j in s.S["jobs"] if j["key"] not in keys]
-        s.S["hidden"] = [{**j, "hidden_at": date.today().isoformat()} for j in moved] + s.S["hidden"]
-        s.S["short"] = [x for x in s.S["short"] if x not in keys]
+        s.S["hidden"] = moved + s.S["hidden"]
     s.save()
     return {"hidden": len(moved)}
 
 
-@app.post("/api/unhide")
+@app.post("/api/jobs/unhide")
 def unhide(k: Keys, u: User = Depends(auth)):
     s = st(u)
     with s.lock:
         keys = set(k.keys)
-        back = [{x: v for x, v in j.items() if x != "hidden_at"} for j in s.S["hidden"] if j["key"] in keys]
+        back = [{x: v for x, v in j.items() if x != "reason"} for j in s.S["hidden"] if j["key"] in keys]
         s.S["hidden"] = [j for j in s.S["hidden"] if j["key"] not in keys]
-        s.S["jobs"] = sorted(s.S["jobs"] + back, key=lambda j: -j["score"])
+        s.S["jobs"] = sorted(s.S["jobs"] + back, key=lambda j: -j.get("score", 0))
     s.save()
     return {"restored": len(back)}
 
 
-@app.get("/api/hidden")
-def hidden(u: User = Depends(auth)):
-    S = st(u).S
-    return {"mine": [{"key": j["key"], "title": j["title"], "company": j["company"], "url": j["url"],
-                      "date": j.get("hidden_at", "")} for j in S["hidden"]],
-            "filtered": S["rejected"][:500], "filtered_total": len(S["rejected"]),
-            "summary": S["status"].get("hidden", "")}
-
-
-@app.post("/api/applied")
-def applied(k: Keys, u: User = Depends(auth)):
-    js = [by_key(st(u).S)[x] for x in k.keys if x in by_key(st(u).S)]
-    with as_user(u):
-        drafts.mark_applied(js)
-    return {"ok": True, "marked": len(js)}
-
-
-@app.get("/api/links")
-def links(roles: str = "", locations: str = "", modes: str = "", keywords: str = "", u: User = Depends(auth)):
-    m = [x for x in modes.split(",") if x]
-    return jobs.deep_links([r for r in roles.split(",") if r], [l for l in locations.split(",") if l],
-                           m[0] if len(m) == 1 else "Any", keywords)
-
-
-class Names(BaseModel):
-    companies: list[str]
-
-
-@app.post("/api/contacts/find")
-def find_contacts(n: Names, u: User = Depends(auth)):
+@app.post("/api/jobs/clear")
+def clear_inbox(u: User = Depends(auth)):
     s = st(u)
-    cos = companies_of(s.S)
-    need = [c for c in dict.fromkeys(n.companies) if c in cos and not s.S["contacts"].get(c, {}).get("email")]
-    if not need:
-        raise HTTPException(400, "Those companies already have an email")
-
-    def run(prog):
-        found = 0
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            futs = {submit(ex, finder.find_contact, best(cos[c])): c for c in need}
-            for i, f in enumerate(as_completed(futs), 1):
-                email, src = f.result()
-                s.S["contacts"][futs[f]] = {"email": email, "src": src}
-                found += bool(email)
-                prog(i / len(futs), f"{i}/{len(futs)} checked · {found} found")
-        return {"found": found, "checked": len(need),
-                "reasons": {c: s.S["contacts"][c]["src"] for c in need if not s.S["contacts"][c]["email"]}}
-    return {"task": start(u, "work", "contacts", run)}
-
-
-class Contact(BaseModel):
-    company: str
-    email: str
-
-
-@app.put("/api/contacts")
-def set_contact(c: Contact, u: User = Depends(auth)):
-    e = c.email.strip().lower()
-    if e and not EMAIL_RE.match(e):
-        raise HTTPException(400, f"Not a valid email: {e}")
-    s = st(u)
-    s.S["contacts"][c.company] = {"email": e, "src": "entered by you"} if e else {}
+    with s.lock:
+        s.S["jobs"], s.S["hidden"] = [], []
     s.save()
     return {"ok": True}
 
 
-JOB_FIELDS = ("key", "title", "company", "location", "url", "source", "description", "score")
+class EmailSet(BaseModel):
+    email: str
 
 
-def _draft_task(u: User, items: list[tuple[str, dict, object]]) -> str:
+@app.put("/api/jobs/{key}/email")
+def set_job_email(key: str, e: EmailSet, u: User = Depends(auth)):
+    v = e.email.strip().lower()
+    if v and not EMAIL_RE.match(v):
+        raise HTTPException(400, f"Not a valid email: {v}")
     s = st(u)
+    j = by_key(s.S).get(key)
+    if not j:
+        raise HTTPException(404)
+    j["email"], j["email_src"] = v, "entered by you"
+    s.save()
+    return {"ok": True}
+
+
+# ---------------- Apply bot ----------------
+
+def _bot(u: User) -> applybot.Bot:
+    s = st(u)
+
+    def get_state():
+        S = s.S
+        rf = u.dir / S["resume_file"] if S["resume_file"] else None
+        return S["resume"], rf, S["profile"]
+    return applybot.bot(u, get_state)
+
+
+class ApplyReq(BaseModel):
+    keys: list[str]
+    mode: str = ""
+
+
+@app.post("/api/apply")
+def apply(r: ApplyReq, u: User = Depends(auth)):
+    if not APPLY:
+        raise HTTPException(403, "The apply bot drives a browser on this computer, so it runs only in local mode.")
+    s = st(u)
+    if not s.S["resume_file"] or not (u.dir / s.S["resume_file"]).exists():
+        raise HTTPException(400, "Upload your resume first (the bot attaches it to each form)")
+    missing = [n for n, k in (("name", "name"), ("email", "gmail"), ("phone", "phone")) if not u.me.get(k)]
+    if missing:
+        raise HTTPException(400, f"Add your {', '.join(missing)} in Settings → Profile first (every form asks)")
+    js = [by_key(s.S)[k] for k in r.keys if k in by_key(s.S)]
+    if not js:
+        raise HTTPException(400, "No such jobs in the Inbox")
+    mode = r.mode or s.S["apply_mode"]
+    with as_user(u):
+        n = _bot(u).enqueue(js, mode)
+    return {"queued": n, "mode": mode}
+
+
+@app.get("/api/apply/status")
+def apply_status(u: User = Depends(auth)):
+    with as_user(u):
+        return _bot(u).status()
+
+
+class Respond(BaseModel):
+    action: str
+    answer: str = ""
+    save: bool = True
+
+
+@app.post("/api/apply/respond")
+def apply_respond(r: Respond, u: User = Depends(auth)):
+    if r.action not in ("continue", "submit", "skip", "submitted_by_me", "answer"):
+        raise HTTPException(400, "Unknown action")
+    b = _bot(u)
+    if not b.needs:
+        raise HTTPException(409, "The bot isn't waiting for you right now")
+    if r.action == "answer" and not r.answer.strip():
+        raise HTTPException(400, "Type an answer")
+    b.respond(r.model_dump())
+    return {"ok": True}
+
+
+@app.post("/api/apply/stop")
+def apply_stop(u: User = Depends(auth)):
+    _bot(u).stop()
+    return {"ok": True}
+
+
+@app.post("/api/apply/remove")
+def apply_remove(k: Keys, u: User = Depends(auth)):
+    b = _bot(u)
+    for key in k.keys:
+        b.remove(key)
+    return {"ok": True}
+
+
+class Mode(BaseModel):
+    mode: str
+
+
+@app.put("/api/apply/mode")
+def apply_mode(m: Mode, u: User = Depends(auth)):
+    if m.mode not in ("review", "auto"):
+        raise HTTPException(400, "mode is review or auto")
+    s = st(u)
+    s.S["apply_mode"] = m.mode
+    s.save()
+    _bot(u).mode = m.mode
+    return {"mode": m.mode}
+
+
+@app.get("/api/apply/shot/{name}")
+def apply_shot(name: str, u: User = Depends(auth)):
+    p = applybot.shot_path(u, name)
+    if not p:
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/png")
+
+
+@app.get("/api/applications")
+def applications(u: User = Depends(auth)):
+    with as_user(u):
+        rows = applybot.history()
+    S = st(u).S
+    jobs_by = by_key(S)
+    for r in rows:
+        r["log"] = json.loads(r["log"] or "[]")
+        r["filled"] = json.loads(r["filled"] or "[]")
+        j = jobs_by.get(r["job_key"])
+        r["contact_email"] = (j or {}).get("email") or r.get("contact_email") or ""
+        r["draft"] = r["id"] in S["drafts"]
+    return rows
+
+
+# ---------------- Answer bank ----------------
+
+class Answer(BaseModel):
+    q: str | None = None
+    a: str | None = None
+
+
+@app.get("/api/answers")
+def answers_list(u: User = Depends(auth)):
+    with as_user(u):
+        return answers.all_items()
+
+
+@app.post("/api/answers")
+def answers_add(a: Answer, u: User = Depends(auth)):
+    if not (a.q or "").strip() or a.a is None:
+        raise HTTPException(400, "Question and answer are both needed")
+    with as_user(u):
+        return answers.put(a.q, a.a)
+
+
+@app.put("/api/answers/{aid}")
+def answers_edit(aid: str, a: Answer, u: User = Depends(auth)):
+    with as_user(u):
+        it = answers.update(aid, a.q, a.a)
+    if not it:
+        raise HTTPException(404)
+    return it
+
+
+@app.delete("/api/answers/{aid}")
+def answers_del(aid: str, u: User = Depends(auth)):
+    with as_user(u):
+        answers.delete(aid)
+    return {"ok": True}
+
+
+# ---------------- Outreach: follow-up email after an application ----------------
+
+class FollowReq(BaseModel):
+    email: str = ""
+
+
+@app.post("/api/followup/{app_id}")
+def followup(app_id: str, f: FollowReq, u: User = Depends(auth)):
+    s = st(u)
+    with as_user(u):
+        a = next((r for r in applybot.history() if r["id"] == app_id), None)
+    if not a or a["status"] != "submitted":
+        raise HTTPException(400, "Follow-ups are offered only for submitted applications")
+    j = by_key(s.S).get(a["job_key"]) or {"key": a["job_key"], "title": a["title"], "company": a["company"],
+                                            "url": a["url"], "description": "", "location": ""}
+    to = (f.email or j.get("email") or a.get("contact_email") or "").strip().lower()
+    if not EMAIL_RE.match(to or "x"):
+        raise HTTPException(400, "No contact email for this job. Type one (e.g. from the job post).")
+    src = "the job post" if to == (j.get("email") or "") else "entered by you"
 
     def run(prog):
-        done = 0
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            futs = {submit(ex, fn): (did, j) for did, j, fn in items}
-            for i, f in enumerate(as_completed(futs), 1):
-                did, j = futs[f]
-                res = f.result()
-                with s.lock:
-                    s.S["drafts"][did] = {"id": did, "job": {k: j[k] for k in JOB_FIELDS}, "approve": False,
-                                          "created": datetime.now().isoformat(timespec="seconds"), **res}
-                done += not res.get("error")
-                prog(i / len(futs), f"{i}/{len(futs)} drafted")
-        return {"drafted": done, "failed": len(items) - done}
-    return start(u, "work", "drafts", run)
-
-
-def _job_draft_fn(u: User, j: dict):
-    s = st(u)
-
-    def fn():
-        ct = s.S["contacts"].get(j["company"], {})
-        if not finder.is_big(j) and ct.get("email") and not j.get("email"):
-            return drafts.draft_to(j, s.S["resume"], ct["email"], ct["src"])
-        res = drafts.draft(j, s.S["resume"], finder.is_big(j))
-        if res.get("to") and j["company"] not in s.S["contacts"]:
-            s.S["contacts"][j["company"]] = {"email": res["to"], "src": res.get("to_source", "")}
-        return res
-    return fn
-
-
-@app.post("/api/drafts/jobs")
-def draft_jobs(k: Keys, u: User = Depends(auth)):
-    s = st(u)
-    if not s.S["resume"]:
-        raise HTTPException(400, "Upload your resume first")
-    js = [by_key(s.S)[x] for x in k.keys if x in by_key(s.S)][:BATCH]
-    if not js:
-        raise HTTPException(400, "No such jobs")
-    return {"task": _draft_task(u, [("job:" + j["key"], j, _job_draft_fn(u, j)) for j in js])}
-
-
-@app.post("/api/drafts/{did:path}/regenerate")
-def regenerate(did: str, u: User = Depends(auth)):
-    s = st(u)
-    d = s.S["drafts"].get(did)
-    if not d:
-        raise HTTPException(404)
-    j = by_key(s.S).get(d["job"]["key"]) or d["job"]
-    return {"task": _draft_task(u, [(did, j, _job_draft_fn(u, j))])}
+        prog(0.2, "drafting with Groq")
+        if not j.get("description") and "greenhouse" in j["url"]:
+            j["description"] = sources.greenhouse_description(j["url"])
+        d = drafts.followup(j, s.S["resume"], to)
+        with s.lock:
+            s.S["drafts"][app_id] = {"id": app_id, "job": {k: j.get(k, "") for k in ("key", "title", "company", "url",
+                                                                                       "location", "description", "source")},
+                                     "to_source": src, "approve": False, "created": datetime.now().isoformat(timespec="seconds"), **d}
+        return {"error": d.get("error", "")}
+    return {"task": start(u, "work", "followup", run)}
 
 
 def _public_draft(d: dict) -> dict:
-    x = {k: v for k, v in d.items() if k != "job"} | {"job": {k: v for k, v in d["job"].items() if k != "description"}}
-    if x.get("kind") == "referral":
-        x["links"] = finder.linkedin_links(d["job"]["company"], d["job"]["title"])
-    return x
+    return {k: v for k, v in d.items() if k != "job"} | {"job": {k: v for k, v in d["job"].items() if k != "description"}}
 
 
 @app.get("/api/drafts")
 def list_drafts(u: User = Depends(auth)):
-    return sorted((_public_draft(d) for d in st(u).S["drafts"].values()), key=lambda d: d.get("created", ""),
-                  reverse=True)
+    return sorted((_public_draft(d) for d in st(u).S["drafts"].values()), key=lambda d: d.get("created", ""), reverse=True)
 
 
 class DraftEdit(BaseModel):
     to: str | None = None
     subject: str | None = None
     body: str | None = None
-    approve: bool | None = None
 
 
-@app.put("/api/drafts/{did:path}")
+@app.put("/api/drafts/{did}")
 def edit_draft(did: str, e: DraftEdit, u: User = Depends(auth)):
     s = st(u)
     d = s.S["drafts"].get(did)
@@ -713,33 +961,26 @@ def edit_draft(did: str, e: DraftEdit, u: User = Depends(auth)):
         raise HTTPException(404)
     if d.get("queued"):
         raise HTTPException(400, "Already queued for sending")
-    if e.to is not None:
+    if e.to is not None and e.to.strip().lower() != (d.get("to") or ""):
         to = e.to.strip().lower()
-        if to != (d.get("to") or ""):
-            if not EMAIL_RE.match(to):
-                raise HTTPException(400, f"Not a valid email: {to}")
-            d["to"], d["to_source"] = to, "entered by you"
-    for k in ("subject", "body", "approve"):
-        v = getattr(e, k)
-        if v is not None:
-            d[k] = v
+        if not EMAIL_RE.match(to):
+            raise HTTPException(400, f"Not a valid email: {to}")
+        d["to"], d["to_source"] = to, "entered by you"
+    for k in ("subject", "body"):
+        if getattr(e, k) is not None:
+            d[k] = getattr(e, k)
     if e.subject is not None or e.body is not None:
         d["issues"] = drafts.problems(d.get("body", ""), d.get("subject", "x"), d["job"], s.S["resume"])
     s.save()
     return _public_draft(d)
 
 
-@app.delete("/api/drafts/{did:path}")
+@app.delete("/api/drafts/{did}")
 def delete_draft(did: str, u: User = Depends(auth)):
     s = st(u)
     s.S["drafts"].pop(did, None)
     s.save()
     return {"ok": True}
-
-
-class SendReq(BaseModel):
-    ids: list[str] = []
-    confirm_guessed: bool = False
 
 
 def _send_log(u: User):
@@ -751,41 +992,37 @@ def _send_log(u: User):
     return path, log
 
 
+class SendReq(BaseModel):
+    ids: list[str]
+
+
 @app.post("/api/send")
 def send(r: SendReq, u: User = Depends(auth)):
     if not accounts.public(u.id)["test_ok"]:
         raise HTTPException(403, "Send a test email to yourself first (Settings → Sending)")
     s = st(u)
-    pool = [d for d in s.S["drafts"].values() if d.get("kind") == "email" and not d.get("error")
-            and not d.get("queued")]
-    chosen = [d for d in pool if d["id"] in set(r.ids)] if r.ids else [d for d in pool if d.get("approve") and not d.get("guessed")]
-    if any(d.get("guessed") for d in chosen) and not r.confirm_guessed:
-        raise HTTPException(409, "This address is a GUESS (unverified). Confirm to send it anyway.")
-    if r.ids:
-        for d in chosen:
-            d["approve"] = True
-    if not chosen and not any(t["kind"] == "send" for t in worker.active(u.id)):
-        raise HTTPException(400, "No approved emails to send")
+    chosen = [d for d in s.S["drafts"].values() if d["id"] in set(r.ids) and not d.get("error") and not d.get("queued")]
+    if not chosen:
+        raise HTTPException(400, "Nothing to send")
     with as_user(u):
-        n, skipped = drafts.queue(chosen)
+        n, skipped = drafts.queue(chosen, u.me)
     for d in chosen:
         d["queued"] = True
     s.save()
     path, log = _send_log(u)
-    path.write_text("", encoding="utf-8")
     for x in skipped:
         log("skipped:", x)
     stop = worker.stop_event(u.id, "send")
+    stop.clear()
 
     def run(prog):
-        prog(0.05, f"{n} queued; sending with the daily cap and 90-300 s gaps")
+        prog(0.05, f"{n} queued; sending with the daily cap, warmup and 90-300 s gaps")
         try:
             hmailer.send(dry_run=False, log=log, stop=stop.is_set)
         except SystemExit as e:
             log(f"SMTP ERROR: {e}")
         return {"queued": n}
-    tid = start(u, "send", "send", run)
-    return {"queued": n, "skipped": skipped, "task": tid}
+    return {"queued": n, "skipped": skipped, "task": start(u, "send", "send", run)}
 
 
 @app.post("/api/send/stop")
@@ -798,8 +1035,7 @@ def send_stop(u: User = Depends(auth)):
 def sendlog(u: User = Depends(auth)):
     p = u.dir / "send.log"
     log = p.read_text(encoding="utf-8", errors="ignore") if p.exists() else ""
-    errs = [l for l in log.splitlines() if "SMTP ERROR" in l or "STOP:" in l]
-    return {"log": log[-8000:], "errors": errs}
+    return {"log": log[-8000:], "errors": [l for l in log.splitlines() if "SMTP ERROR" in l or "STOP:" in l]}
 
 
 @app.post("/api/sync")
@@ -813,255 +1049,410 @@ def sync_inbox(u: User = Depends(auth)):
     return {"task": start(u, "work", "sync", run)}
 
 
-@app.get("/api/history")
-def history(u: User = Depends(auth)):
+@app.get("/api/sent")
+def sent(u: User = Depends(auth)):
     with as_user(u):
-        con = db.connect()
-        sent = [dict(r) for r in con.execute(
-            "SELECT d.status, d.sent_at, d.created_at, c.email, c.company, j.title, j.url, d.subject, d.replied, "
-            "d.bounced, d.error FROM drafts d JOIN contacts c ON c.id=d.contact_id LEFT JOIN jobs j ON j.id=d.job_id "
-            "WHERE d.kind='dashboard' ORDER BY d.id DESC LIMIT 500")]
-        applied = [dict(r) for r in con.execute(
-            "SELECT j.company, j.title, j.url, j.applied_at, "
-            "EXISTS(SELECT 1 FROM drafts d WHERE d.job_id=j.id AND d.replied=1) AS replied "
-            "FROM jobs j WHERE j.applied=1 ORDER BY j.applied_at DESC LIMIT 500")]
-    return {"sent": sent, "applied": applied}
+        return [dict(r) for r in db.connect().execute(
+            "SELECT d.status, d.sent_at, d.created_at, c.email, c.company, j.title, d.subject, d.replied, d.bounced, "
+            "d.error FROM drafts d JOIN contacts c ON c.id=d.contact_id LEFT JOIN jobs j ON j.id=d.job_id "
+            "WHERE d.kind IN ('dashboard','cold','followup') ORDER BY d.id DESC LIMIT 500")]
 
 
-class XrayJobs(BaseModel):
-    roles: list[str] = []
-    locations: list[str] = []
-    modes: list[str] = []
-    keywords: str = ""
-    hide_locked: bool = True
+# ---------------- Cold email to companies ----------------
+
+class ColdAdd(BaseModel):
+    source: str                     # inbox | paste | theme | list
+    text: str = ""
+    limit: int = 40
 
 
-@app.get("/api/xray/quota")
-def xray_quota(u: User = Depends(auth)):
+@app.get("/api/cold")
+def cold_list(u: User = Depends(auth)):
     with as_user(u):
-        return xray.quota(u.id)
+        cold.sync_status()
+        L = cold.load()
+    out = []
+    for l in L.values():
+        d = l.get("draft") or {}
+        r = l.get("research") or {}
+        to = next((c for c in l.get("contacts") or [] if c["email"] == d.get("to")), None)
+        out.append({k: l.get(k) for k in ("id", "company", "domain", "source", "status", "error", "added", "updated")}
+                   | {"fit": (l.get("fit") or {}).get("score"), "what": r.get("what_they_do", "")[:200],
+                      "to": d.get("to", ""), "to_status": (to or {}).get("status", "entered" if d.get("to") else ""),
+                      "subject": d.get("subject", ""), "people": len(l.get("people") or []),
+                      "contacts": len(l.get("contacts") or []), "job": (l.get("job") or {}).get("title", ""),
+                      "sent_at": d.get("sent_at"), "followup": bool(l.get("followup")),
+                      "blocks": sum(1 for c in d.get("checks") or [] if c["level"] == "block"),
+                      "warns": sum(1 for c in d.get("checks") or [] if c["level"] == "warn")})
+    return sorted(out, key=lambda x: (x["status"] in ("sent", "replied", "followed up"), -(x["fit"] or -1), x["added"] or ""))
 
 
-@app.get("/api/xray/jobs/links")
-def xray_job_links(roles: str = "", locations: str = "", keywords: str = "", u: User = Depends(auth)):
-    return xray.job_links([r for r in roles.split(",") if r], [l for l in locations.split(",") if l], keywords)
+@app.get("/api/cold/{lid}")
+def cold_get(lid: str, u: User = Depends(auth)):
+    with as_user(u):
+        l = cold.load().get(lid)
+    if not l:
+        raise HTTPException(404)
+    r = dict(l.get("research") or {})
+    r.pop("page_text", None)
+    return l | {"research": r}
 
 
-@app.post("/api/xray/jobs")
-def xray_jobs(x: XrayJobs, u: User = Depends(auth)):
+@app.post("/api/cold/add")
+def cold_add(a: ColdAdd, u: User = Depends(auth)):
+    s = st(u)
+
+    def run(prog):
+        stats = {}
+        if a.source == "inbox":
+            items = cold.from_inbox(s.S["jobs"])
+        elif a.source == "paste":
+            items = cold.from_paste(a.text)
+        elif a.source == "theme":
+            if not a.text.strip():
+                raise RuntimeError("Type a theme, e.g. 'AI healthcare startups in India'")
+            items, stats = cold.from_theme(a.text.strip(), prog)
+        elif a.source == "list":
+            items = cold.from_list(a.text, a.limit)
+        else:
+            raise RuntimeError("unknown source")
+        items = items[: max(1, min(a.limit, 300))]
+        return cold.add(items) | {"found": len(items), **stats}
+    with as_user(u):
+        return {"task": start(u, "work", "cold_add", lambda prog: _in(u, run, prog))}
+
+
+def _in(u: User, fn, *args):
+    with as_user(u):
+        return fn(*args)
+
+
+class ColdIds(BaseModel):
+    ids: list[str]
+    redo: bool = False
+    confirm_unverified: bool = False
+
+
+@app.post("/api/cold/process")
+def cold_process(r: ColdIds, u: User = Depends(auth)):
     s = st(u)
     if not s.S["resume"]:
         raise HTTPException(400, "Upload your resume first")
+    if not r.ids:
+        raise HTTPException(400, "Pick companies first")
+    stop = worker.stop_event(u.id, "cold")
+    stop.clear()
 
     def run(prog):
-        from candidate import ineligible
-        found, status = xray.run_jobs(x.roles, x.locations, x.keywords, prog)
-        kws = [k.strip().lower() for k in x.keywords.split(",") if k.strip()]
-        terms = list(dict.fromkeys(jobs.resume_terms(s.S["resume"]) +
-                                   [k.lower() for k in (s.S["profile"] or {}).get("skills", [])[:20]]))
-        with s.lock:
-            have = {j["key"] for j in s.S["jobs"]} | {h["key"] for h in s.S["hidden"]}
-            pairs = {(re.sub(r"\W", "", j["company"].lower()), re.sub(r"\W", "", j["title"].lower())) for j in s.S["jobs"]}
-            added, hidden = [], {"duplicate": 0, "not eligible": 0, "US/EU-only": 0, "mode": 0}
-            for j in found:
-                j["key"] = drafts.job_key(j)
-                pair = (re.sub(r"\W", "", j["company"].lower()), re.sub(r"\W", "", j["title"].lower()))
-                if j["key"] in have or pair in pairs:
-                    hidden["duplicate"] += 1
-                    continue
-                if x.modes and j["mode"] not in x.modes:
-                    hidden["mode"] += 1
-                    continue
-                why = ineligible(j, s.S["profile"]) if s.S["profile"] else None
-                if why:
-                    hidden["not eligible"] += 1
-                    s.S["rejected"].append({k: j[k] for k in ("title", "company", "location", "url")} | {"reason": why})
-                    continue
-                j["eligibility"] = "Check post" if j["location"] == "See post" else jobs.eligibility(j)
-                if x.hide_locked and j["eligibility"].startswith("Locked"):
-                    hidden["US/EU-only"] += 1
-                    continue
-                j["score"] = jobs.score(j, terms, kws)
-                j["company_jobs"] = 1
-                have.add(j["key"])
-                pairs.add(pair)
-                added.append(j)
-            s.S["jobs"] = sorted(s.S["jobs"] + added, key=lambda j: -j["score"])
-            s.S["status"]["x-ray"] = (f"{len(added)} added, " + ", ".join(f"{n} {k}" for k, n in hidden.items() if n)
-                                      + " | " + "; ".join(f"{k}: {v}" for k, v in status.items()))
-        return {"added": len(added), "status": status}
-    return {"task": start(u, "work", "xray", run)}
+        return cold.run_many(r.ids, s.S["resume"], u.me, prog, r.redo, stop.is_set)
+    return {"task": start(u, "cold", "cold", lambda prog: _in(u, run, prog))}
 
 
-def _job_and_people(u: User, key: str):
-    s = st(u)
-    j = by_key(s.S).get(key)
-    if not j:
-        raise HTTPException(404, "Job not found")
-    return s, j, s.S.setdefault("people", {}).setdefault(key, {"people": [], "referrers": [], "notes": []})
-
-
-def _plan(u: User, s: State, j: dict) -> dict:
-    return xray.referral_plan(j, u.me, s.S["profile"] or {})
-
-
-@app.get("/api/xray/people/{key}")
-def xray_people(key: str, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, key)
-    plan = _plan(u, s, j)
-    return {**P, "job": {k: j[k] for k in ("key", "title", "company", "url")}, "plan": plan,
-            "people_links": xray.people_links(j["company"]), "referrer_links": xray.referral_sets(plan)}
-
-
-@app.post("/api/xray/people/{key}")
-def xray_people_run(key: str, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, key)
-
-    def run(prog):
-        prog(0.2, f"searching LinkedIn results for {j['company']}")
-        found, notes = xray.run_people(j["company"])
-        with s.lock:
-            P["people"], P["notes"] = found, notes
-        return {"found": len(found)}
-    return {"task": start(u, "work", "people", run)}
-
-
-@app.post("/api/xray/referrers/{key}")
-def xray_referrers_run(key: str, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, key)
-    plan = _plan(u, s, j)
-
-    def run(prog):
-        prog(0.2, f"searching for people at {j['company']} (max 4 searches)")
-        known = {xray._norm(p["name"]) for p in P["people"]}
-        found, notes = xray.run_referrers(j, plan, known, finder.domain(j))
-        with s.lock:
-            P["referrers"], P["notes"] = found, notes
-        return {"found": len(found)}
-    return {"task": start(u, "work", "referrers", run)}
-
-
-class PersonReq(BaseModel):
-    key: str
-    person_id: str
-    email: str = ""
-
-
-def _find_person(P: dict, pid: str) -> dict:
-    p = next((x for x in P["people"] + P["referrers"] if x["id"] == pid), None)
-    if not p:
-        raise HTTPException(404, "Person not found")
-    return p
-
-
-@app.post("/api/xray/note")
-def xray_note(r: PersonReq, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, r.key)
-    with as_user(u):
-        return notes.linkedin_note(j, s.S["resume"], _find_person(P, r.person_id))
-
-
-@app.post("/api/xray/referral-draft")
-def xray_referral_draft(r: PersonReq, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, r.key)
-    with as_user(u):
-        return notes.referral_request(j, s.S["resume"], u.me.get("resume_url", ""), _find_person(P, r.person_id))
-
-
-@app.post("/api/xray/guess")
-def xray_guess(r: PersonReq, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, r.key)
-    p = _find_person(P, r.person_id)
-    d = finder.domain(j)
-    return xray.guess_emails(p["name"], finder._root(d) if d else "")
-
-
-@app.post("/api/xray/guess/draft")
-def xray_guess_draft(r: PersonReq, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, r.key)
-    p = _find_person(P, r.person_id)
-    email = r.email.strip().lower()
-    if not EMAIL_RE.match(email):
-        raise HTTPException(400, "Not a valid email")
-
-    def fn():
-        res = drafts.draft_to(j, s.S["resume"], email, f"GUESSED from {p['name']}'s name (UNVERIFIED)")
-        return {**res, "guessed": True}
-    return {"task": _draft_task(u, [(f"guess:{j['key']}:{email}", j, fn)])}
-
-
-class Referral(BaseModel):
-    key: str
-    person_id: str
-    platform: str = ""
-
-
-class RefUpdate(BaseModel):
-    status: str
-
-
-REF_STATUS = ("Requested", "Accepted", "Referred", "No reply")
-
-
-@app.get("/api/referrals")
-def referrals(u: User = Depends(auth)):
-    return st(u).S.get("referrals", [])
-
-
-@app.post("/api/referrals")
-def add_referral(r: Referral, u: User = Depends(auth)):
-    s, j, P = _job_and_people(u, r.key)
-    p = _find_person(P, r.person_id)
-    plat = r.platform or p["platform"]
-    today = date.today()
-    item = {"id": f"{p['id']}:{j['key']}", "name": p["name"], "title": p.get("title", ""), "company": j["company"],
-            "job": j["title"], "job_url": j["url"], "platform": plat, "profile": p["links"].get(plat) or p["url"],
-            "country": p.get("country") or (p.get("location", "").split(",")[-1].strip() if p.get("location") else ""),
-            "contacted": today.isoformat(), "follow_up": (today + timedelta(days=5)).isoformat(), "status": "Requested"}
-    with s.lock:
-        refs = [x for x in s.S.setdefault("referrals", []) if x["id"] != item["id"]]
-        s.S["referrals"] = [item] + refs
-    s.save()
-    return item
-
-
-@app.put("/api/referrals/{rid:path}")
-def update_referral(rid: str, r: RefUpdate, u: User = Depends(auth)):
-    if r.status not in REF_STATUS:
-        raise HTTPException(400, f"Status must be one of {', '.join(REF_STATUS)}")
-    s = st(u)
-    item = next((x for x in s.S.get("referrals", []) if x["id"] == rid), None)
-    if not item:
-        raise HTTPException(404)
-    item["status"] = r.status
-    s.save()
-    return item
-
-
-@app.delete("/api/referrals/{rid:path}")
-def delete_referral(rid: str, u: User = Depends(auth)):
-    s = st(u)
-    s.S["referrals"] = [x for x in s.S.get("referrals", []) if x["id"] != rid]
-    s.save()
+@app.post("/api/cold/stop")
+def cold_stop(u: User = Depends(auth)):
+    worker.stop_event(u.id, "cold").set()
     return {"ok": True}
 
 
-@app.post("/api/autofill/{key}")
-def run_autofill(key: str, u: User = Depends(auth)):
-    if not AUTOFILL:
-        raise HTTPException(403, "Auto-fill runs only in local mode. Use Open apply page.")
+class ColdEdit(BaseModel):
+    to: str | None = None
+    subject: str | None = None
+    body: str | None = None
+    greeting: str | None = None
+    status: str | None = None
+    followup_body: str | None = None
+
+
+@app.put("/api/cold/{lid}")
+def cold_edit(lid: str, e: ColdEdit, u: User = Depends(auth)):
+    with as_user(u):
+        L = cold.load()
+        l = L.get(lid)
+        if not l:
+            raise HTTPException(404)
+        d = l.get("draft")
+        if e.status in ("skipped", "new", "drafted"):
+            l["status"] = e.status
+        if d and not d.get("queued"):
+            if e.to is not None:
+                to = e.to.strip().lower()
+                if to and not EMAIL_RE.match(to):
+                    raise HTTPException(400, f"Not a valid email: {to}")
+                d["to"] = to
+                c = next((c for c in l["contacts"] if c["email"] == to), None)
+                if c and e.greeting is None:
+                    d["greeting"] = cold._greeting(c, l["company"])
+                elif not c and to:
+                    l["contacts"].append({"email": to, "name": "", "title": "", "source": "entered by you", "url": "",
+                                          "status": "entered"})
+            for k in ("subject", "body", "greeting"):
+                if getattr(e, k) is not None:
+                    d[k] = getattr(e, k)
+            c = next((c for c in l["contacts"] if c["email"] == d.get("to")), {"status": "entered"})
+            d["checks"] = cold.spam_check(d["subject"], cold.full_body(d, u.me), d.get("to", ""), c)
+        if e.followup_body is not None and l.get("followup") and not l["followup"].get("queued"):
+            l["followup"]["body"] = e.followup_body
+        cold.save(L)
+    return cold_get(lid, u)
+
+
+@app.delete("/api/cold/{lid}")
+def cold_delete(lid: str, u: User = Depends(auth)):
+    with as_user(u):
+        L = cold.load()
+        if (L.get(lid) or {}).get("draft", {}) and L[lid]["draft"].get("queued") and L[lid]["status"] == "queued":
+            raise HTTPException(400, "It is queued for sending: stop sending first")
+        L.pop(lid, None)
+        cold.save(L)
+    return {"ok": True}
+
+
+class ColdRewrite(BaseModel):
+    to: str = ""
+    note: str = ""                   # what you want changed, passed to the writer
+
+
+@app.post("/api/cold/{lid}/rewrite")
+def cold_rewrite(lid: str, r: ColdRewrite, u: User = Depends(auth)):
     s = st(u)
-    j = by_key(s.S).get(key)
-    if not j:
-        raise HTTPException(404)
-    if not autofill.supported(j["url"]):
-        raise HTTPException(400, "Auto-fill supports Greenhouse, Lever, Ashby and Workable forms")
-    rf = u.dir / s.S["resume_file"] if s.S["resume_file"] else None
 
     def run(prog):
-        return autofill.run(j, u.me, u.email, s.S["resume"], rf if rf and rf.exists() else None, prog)
-    return {"task": start(u, f"autofill-{key}", "autofill", run)}
+        L = cold.load()
+        l = L[lid]
+        to = next((c for c in l["contacts"] if c["email"] == (r.to or (l.get("draft") or {}).get("to"))), None) or \
+            ({"email": r.to, "status": "entered"} if r.to else {})
+        others = [x["draft"]["body"] for k, x in L.items() if k != lid and x.get("draft")]
+        prog(0.3, "writing")
+        d = cold.write(l, s.S["resume"], to, others, [r.note] if r.note.strip() else None)
+        d["checks"] = cold.spam_check(d["subject"], cold.full_body(d, u.me), d["to"], to)
+        cold.update(lid, draft=d, status="drafted")
+        return {"issues": d["issues"]}
+    return {"task": start(u, "work", "cold_rewrite", lambda prog: _in(u, run, prog))}
 
+
+class TestSend(BaseModel):
+    to: str
+
+
+@app.post("/api/cold/{lid}/test")
+def cold_test(lid: str, t: TestSend, u: User = Depends(auth)):
+    to = t.to.strip()
+    if not EMAIL_RE.match(to):
+        raise HTTPException(400, "Enter a valid test address")
+    with as_user(u):
+        res = cold.test_send(lid, to, u.me)
+    if res != "ok":
+        raise HTTPException(400, res)
+    return {"ok": True}
+
+
+@app.post("/api/cold/send")
+def cold_send(r: ColdIds, u: User = Depends(auth)):
+    if not accounts.public(u.id)["test_ok"]:
+        raise HTTPException(403, "Send a test email to yourself first (Settings → Sending)")
+    with as_user(u):
+        n, skipped = cold.queue(r.ids, u.me, r.confirm_unverified)
+    path, log = _send_log(u)
+    for x in skipped:
+        log("skipped:", x)
+    if not n:
+        return {"queued": 0, "skipped": skipped, "task": ""}
+    stop = worker.stop_event(u.id, "send")
+    stop.clear()
+
+    def run(prog):
+        prog(0.05, f"{n} queued; sending within today's cap, 90-300 s apart")
+        with as_user(u):
+            try:
+                hmailer.send(dry_run=False, log=log, stop=stop.is_set)
+            except SystemExit as e:
+                log(f"SMTP ERROR: {e}")
+            cold.sync_status()
+        return {"queued": n}
+    return {"queued": n, "skipped": skipped, "task": start(u, "send", "send", run)}
+
+
+@app.post("/api/cold/followups")
+def cold_followups(u: User = Depends(auth)):
+    s = st(u)
+    return {"task": start(u, "work", "cold_followups",
+                          lambda prog: _in(u, lambda: {"drafted": cold.draft_followups(s.S["resume"], u.me)}))}
+
+
+@app.post("/api/cold/{lid}/followup/send")
+def cold_followup_send(lid: str, u: User = Depends(auth)):
+    with as_user(u):
+        res = cold.queue_followup(lid, u.me)
+    if res != "ok":
+        raise HTTPException(400, res)
+    stop = worker.stop_event(u.id, "send")
+    stop.clear()
+    path, log = _send_log(u)
+
+    def run(prog):
+        with as_user(u):
+            hmailer.send(dry_run=False, log=log, stop=stop.is_set)
+            cold.sync_status()
+        return {"ok": True}
+    return {"task": start(u, "send", "send", run)}
+
+
+@app.get("/api/cold-people")
+def cold_people(u: User = Depends(auth)):
+    """Everyone found at researched companies, one row per person, with their address when we have one."""
+    with as_user(u):
+        L = cold.load()
+    out = []
+    for l in L.values():
+        if l.get("status") == "skipped":
+            continue
+        by_name = {(c.get("name") or "").lower(): c for c in l.get("contacts") or [] if c.get("name")}
+        for p in l.get("people") or []:
+            c = by_name.get(p["name"].lower()) or {}
+            out.append({"lead_id": l["id"], "company": l["company"], "domain": l.get("domain", ""),
+                        "what": ((l.get("research") or {}).get("what_they_do") or "")[:220],
+                        "fit": (l.get("fit") or {}).get("score"), "name": p["name"], "title": p.get("title", ""),
+                        "url": p.get("url", ""), "source": p.get("source", ""), "email": c.get("email", ""),
+                        "email_status": c.get("status", ""), "decision": p.get("decision", ""),
+                        "is_recipient": bool(c.get("email")) and c.get("email") == (l.get("draft") or {}).get("to")})
+    return sorted(out, key=lambda x: (bool(x["decision"]), not x["email"], -(x["fit"] or 0)))
+
+
+class PersonPick(BaseModel):
+    name: str
+    decision: str = ""             # yes | no | "" (undo)
+
+
+@app.post("/api/cold/{lid}/person")
+def cold_person(lid: str, p: PersonPick, u: User = Depends(auth)):
+    with as_user(u):
+        L = cold.load()
+        l = L.get(lid)
+        if not l:
+            raise HTTPException(404)
+        person = next((x for x in l.get("people") or [] if x["name"] == p.name), None)
+        if not person:
+            raise HTTPException(404, "Person not found")
+        person["decision"] = p.decision
+        c = next((c for c in l.get("contacts") or [] if (c.get("name") or "").lower() == p.name.lower()), None)
+        used = False
+        d = l.get("draft")
+        if p.decision == "yes" and c and d and not d.get("queued"):
+            d["to"], d["greeting"] = c["email"], p.name.split()[0]
+            d["checks"] = cold.spam_check(d["subject"], cold.full_body(d, u.me), c["email"], c)
+            used = True
+        cold.save(L)
+    return {"ok": True, "email": (c or {}).get("email", ""), "recipient": used}
+
+
+# ---------------- "Save to Hunt" browser extension + imports from other tools ----------------
+
+EXT_CAPS = (25, 50, 100)
+
+
+def _ext(u: User) -> dict:
+    s = st(u)
+    e = s.S.setdefault("ext", {"token_hash": "", "cap": 50, "day": "", "n": 0})
+    today = datetime.now().strftime("%Y-%m-%d")
+    if e.get("day") != today:
+        e.update(day=today, n=0)
+    return e
+
+
+def ext_auth(request: Request) -> User:
+    import hashlib
+    import hmac
+    tok = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+    uid, _, _ = tok.partition(".")
+    u = accounts.load(int(uid)) if uid.isdigit() else None
+    if not u:
+        raise HTTPException(401, "Unknown token: copy a new one from Hunt → Settings → Browser extension")
+    want = _ext(u).get("token_hash") or ""
+    if not want or not hmac.compare_digest(want, hashlib.sha256(tok.encode()).hexdigest()):
+        raise HTTPException(401, "Token was replaced or removed: copy a new one from Hunt → Settings → Browser extension")
+    return u
+
+
+@app.get("/api/ext")
+def ext_info(u: User = Depends(auth)):
+    e = _ext(u)
+    return {"has_token": bool(e.get("token_hash")), "cap": e["cap"], "used_today": e["n"], "caps": EXT_CAPS}
+
+
+@app.post("/api/ext/token")
+def ext_token(u: User = Depends(auth)):
+    import hashlib
+    import secrets as pysecrets
+    tok = f"{u.id}.{pysecrets.token_urlsafe(24)}"
+    _ext(u)["token_hash"] = hashlib.sha256(tok.encode()).hexdigest()
+    st(u).save()
+    return {"token": tok}
+
+
+@app.delete("/api/ext/token")
+def ext_token_del(u: User = Depends(auth)):
+    _ext(u)["token_hash"] = ""
+    st(u).save()
+    return {"ok": True}
+
+
+class ExtCap(BaseModel):
+    cap: int
+
+
+@app.put("/api/ext/cap")
+def ext_cap(c: ExtCap, u: User = Depends(auth)):
+    if c.cap not in EXT_CAPS:
+        raise HTTPException(400, f"Pick one of {EXT_CAPS}")
+    _ext(u)["cap"] = c.cap
+    st(u).save()
+    return ext_info(u)
+
+
+@app.get("/api/ext/status")
+def ext_status(u: User = Depends(ext_auth)):
+    e = _ext(u)
+    return {"email": u.email, "cap": e["cap"], "used_today": e["n"], "remaining": max(0, e["cap"] - e["n"])}
+
+
+class ExtSave(BaseModel):
+    kind: str = "person"            # person | company
+    url: str
+    name: str = ""
+    title: str = ""
+    company: str = ""
+    company_url: str = ""
+    emails: list[str] = []
+
+
+@app.post("/api/ext/save")
+def ext_save(x: ExtSave, u: User = Depends(ext_auth)):
+    e = _ext(u)
+    if e["n"] >= e["cap"]:
+        raise HTTPException(429, f"Daily limit reached ({e['cap']} saves). It resets tomorrow; you can change it in Hunt → Settings.")
+    with as_user(u):
+        try:
+            r = cold.capture(x.kind if x.kind in ("person", "company") else "person", x.url[:500], x.name[:80],
+                             x.title[:160], x.company[:120], x.company_url[:300], [m[:120] for m in x.emails[:20]])
+        except RuntimeError as err:
+            raise HTTPException(400, str(err))
+    e["n"] += 1
+    st(u).save()
+    return r | {"used_today": e["n"], "remaining": max(0, e["cap"] - e["n"])}
+
+
+class ImportReq(BaseModel):
+    text: str
+
+
+@app.post("/api/cold/import")
+def cold_import(r: ImportReq, u: User = Depends(auth)):
+    if len(r.text) > 2_000_000:
+        raise HTTPException(400, "That file is too large")
+    return {"task": start(u, "work", "cold_import", lambda prog: _in(u, cold.import_rows, r.text, 100, 10, prog))}
+
+
+# ---------------- SPA ----------------
 
 if (DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
@@ -1094,6 +1485,39 @@ def _cli_reset(email: str) -> None:
     print("Password changed. Sign in with the new password.")
 
 
+WATCH_EVERY = 15 * 60
+
+
+def _board_watch():
+    """Keep the public company-board cache fresh (re-read every 15 min), then add new matches for users who turned
+    on Watch. New postings therefore reach the Inbox within about 15 minutes of going live."""
+    import time as _t
+    while True:
+        t0 = _t.time()
+        try:
+            sources.fetch_boards("", [], limit_secs=WATCH_EVERY - 60, kinds={"greenhouse", "lever", "ashby", "recruitee"},
+                                 max_age=WATCH_EVERY - 60)
+        except Exception as e:
+            print("board refresh failed:", e)
+        for d in (accounts.USERS.iterdir() if accounts.USERS.exists() else []):
+            try:
+                u = accounts.load(int(d.name)) if d.name.isdigit() else None
+                if not u:
+                    continue
+                s = st(u)
+                f = s.S.get("filters") or {}
+                if not f.get("watch") or not s.S.get("resume"):
+                    continue
+                with as_user(u):
+                    found, stats = sources.fetch_boards(f.get("keywords", ""), f.get("roles", []), limit_secs=55)
+                    c = ingest(u, found, f.get("keywords", ""))
+                s.S["status"]["watch"] = {"at": datetime.now().isoformat(timespec="seconds"), **stats, **c}
+                s.save()
+            except Exception as e:
+                print("watch failed for user", d.name, e)
+        _t.sleep(max(60, WATCH_EVERY - (_t.time() - t0)))
+
+
 if __name__ == "__main__":
     import sys
     if len(sys.argv) == 3 and sys.argv[1] == "reset-password":
@@ -1102,6 +1526,16 @@ if __name__ == "__main__":
     import uvicorn
     url = f"http://127.0.0.1:{PORT}"
     print(f"Hunt is running at {url}  (mode: {MODE})")
+    if HOST in ("0.0.0.0", "::"):
+        import socket
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+                so.connect(("10.255.255.255", 1))
+                lan = so.getsockname()[0]
+            print(f"On your phone (same Wi-Fi): http://{lan}:{PORT}")
+        except OSError:
+            pass
     if MODE == "local" and not os.environ.get("NO_BROWSER"):
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=_board_watch, daemon=True).start()
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

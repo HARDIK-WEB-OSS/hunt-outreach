@@ -1,131 +1,377 @@
 # X-ray search sites. Edit freely.
-# groups: job boards per region. "locations" = which Location filter values use the group ("all" = always used).
-#   Global in the Location filter uses every group.
-# sites: domain -> job: regex a single job post URL path must match. Sites without "job" use default_drop.
-# people_sources: domains searched by Find referrers (all LinkedIn country subdomains are matched automatically).
+#
+# groups: one search call per group. "locations" = the Location filter values that switch the group on
+#   ("all" = always on). Location "Global" switches every group on.
+# sites: domain (subdomains match too) ->
+#   job:   regex the URL path (+ query) must match to count as ONE job posting. Anything else is dropped,
+#          with the reason shown in "Raw results".
+#   canon: optional rewrite to the canonical single-posting URL, using an id the URL already carries:
+#          linkedin  ...?currentJobId=123          -> linkedin.com/jobs/view/123
+#          indeed    ...?vjk=abc / ?jk=abc         -> <host>/viewjob?jk=abc
+#   hint:  optional words added to the free (DuckDuckGo-library) query for this site, because free engines
+#          ignore path filters like site:naukri.com/job-listings.
+#   company: the employer, for sites that belong to one company (Top employers group)
+#   free_queries: extra free-engine queries ({q} = keywords + role [+ location]) without site:, for sites whose
+#          posting pages free engines only return that way. Results still have to pass the job pattern.
+#
+# open: true  = a group with no site list: it searches the whole web (minus every job board above) for employers'
+#   own career sites, and keeps a result only if the page carries schema.org JobPosting data (the markup career
+#   sites add so Google for Jobs lists them), so articles and list pages never get in.
+#
+# Search engines, first available wins (falls back on error or quota):
+#   Tavily (TAVILY_API_KEY)  plain query + include_domains (no "site:" syntax), tavily_chunk sites per call
+#   SerpApi (SERPAPI_KEY)    Google query with (site:a OR site:b ...)
+#   free                     ddgs library, site: queries, 1 query / 3 s
 
-default_drop: '(?i)(/search|/jobs/?$|/careers/?$|/browse|/category|/categories|/tag/|/tags/|/l-|/q-|/s-|/in-|/locations?/|/companies/?$|[?&](q|query|keywords|k)=)'
+locations: [Global, Remote, India, US/Canada, UK/Europe, Middle East, APAC, LatAm/Africa]
+tavily_chunk: 4            # sites per Tavily call (each call returns at most 20 results)
+serpapi_chunk: 8           # sites per SerpApi query
 
 groups:
   ats:
-    label: ATS / career pages
+    label: Startup ATS boards
     locations: all
     sites:
-      boards.greenhouse.io: {job: '/jobs/\d+'}
-      job-boards.greenhouse.io: {job: '/jobs/\d+'}
-      jobs.lever.co: {job: '^/[^/]+/[0-9a-f-]{20,}'}
-      jobs.ashbyhq.com: {job: '^/[^/]+/[0-9a-f-]{20,}'}
-      apply.workable.com: {job: '/j/[A-Z0-9]+'}
-      myworkdayjobs.com: {job: '/job/'}
-      jobs.smartrecruiters.com: {job: '^/[^/]+/\d+'}
-      bamboohr.com/careers: {job: '/careers/\d+'}
-      recruitee.com: {job: '/o/'}
-      teamtailor.com: {job: '/jobs/\d+'}
-      jobs.personio.com: {job: '/job/\d+'}
-      breezy.hr: {job: '/p/'}
-      careers.icims.com: {job: '/jobs/\d+'}
-      jobvite.com: {job: '/job/'}
-      wellfound.com: {job: '/jobs/\d+'}
+      greenhouse.io: {job: '^/[^/]+/jobs/\d+'}
+      lever.co: {job: '^/[^/]+/[0-9a-f]{8}-[0-9a-f-]{27,}/?$'}
+      jobs.ashbyhq.com: {job: '^/[^/]+/[0-9a-f]{8}-[0-9a-f-]{27,}/?$'}
+      apply.workable.com: {job: '^/[^/]+/j/[A-Z0-9]{6,}/?$'}
+      jobs.smartrecruiters.com: {job: '^/[^/]+/\d{6,}'}
+      recruitee.com: {job: '^/o/[^/]+'}
+      jobs.personio.com: {job: '^/job/\d+'}
+      jobs.personio.de: {job: '^/job/\d+'}
+      jobs.jobvite.com: {job: '/job/o[A-Za-z0-9]+'}
+      teamtailor.com: {job: '^/jobs/\d+'}
+      breezy.hr: {job: '^/p/[0-9a-f]{8,}'}
+      bamboohr.com: {job: '^/careers/\d+|/jobs/view\.php\?id=\d+'}
+      applytojob.com: {job: '^/apply/[A-Za-z0-9]{6,}'}
+      pinpointhq.com: {job: '/postings/[0-9a-f-]{20,}'}
+      ats.rippling.com: {job: '/jobs/[0-9a-f-]{20,}'}
+      app.dover.com: {job: '^/apply/[^/]+/[0-9a-f-]{20,}'}
+      join.com: {job: '^/companies/[^/]+/\d+-'}
+      careers-page.com: {job: '/job/[A-Z0-9]{6,}'}
+      zohorecruit.com: {job: '/jobs/Careers/\d+'}
+      zohorecruit.in: {job: '/jobs/Careers/\d+'}
+      freshteam.com: {job: '^/jobs/[A-Za-z0-9_-]{6,}'}
+      keka.com: {job: '/careers/jobdetails/\d+'}
+      darwinbox.in: {job: '/careers/[^?]*[0-9a-f]{12,}'}
+      ycombinator.com: {job: '^/companies/[^/]+/jobs/[A-Za-z0-9]+'}
+      wellfound.com: {job: '^/jobs/\d+'}
+  enterprise:
+    label: Big-company career portals (banks, firms, agencies)
+    locations: all
+    sites:
+      myworkdayjobs.com: {job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$', hint: job}
+      myworkdaysite.com: {job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$', hint: job}
+      oraclecloud.com: {job: '/hcmUI/CandidateExperience/[^/]+/sites/[^/]+/job/\d+', hint: CandidateExperience job}
+      taleo.net: {job: '(?i)jobdetail\.ftl\?.*job=[A-Za-z0-9]+'}
+      successfactors.com: {job: '(?i)career_job_req_id=\d+|/job/[^/]+/\d+'}
+      successfactors.eu: {job: '(?i)career_job_req_id=\d+|/job/[^/]+/\d+'}
+      icims.com: {job: '^/jobs/\d+/'}
+      eightfold.ai: {job: '/careers/job/\d+|[?&]pid=\d+'}
+      avature.net: {job: '(?i)/jobdetail/|[?&]jobid=\d+'}
+      workforcenow.adp.com: {job: '(?i)[?&]jobid=\d+'}
+      recruiting.ultipro.com: {job: '(?i)/OpportunityDetail\?opportunityId=[0-9a-f-]+'}
+      recruiting.paylocity.com: {job: '/Recruiting/Jobs/Details/\d+'}
+      csod.com: {job: '(?i)/requisition/\d+'}
+      brassring.com: {job: '(?i)jobid=\d+'}
+      jobs.sap.com: {job: '^/job/[^/]+/\d+'}
+  career_sites:
+    label: Any employer's own career site
+    locations: all
+    open: true
+    queries: ['{q} careers job opening apply', '{q} "job description" "apply now" careers']
+  top_employers:
+    label: Top employers (FAANG, banks, consulting, chips, ...)
+    locations: all
+    tavily_chunk: 10
+    sites:
+      globalhr.wd5.myworkdayjobs.com: {company: "RTX", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      lifeattiktok.com: {company: "TikTok", job: '^/search/\d{10,}'}
+      jobs.l3harris.com: {company: "L3Harris Technologies", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      ngc.wd1.myworkdayjobs.com: {company: "Northrop Grumman", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      tesla.com: {company: "Tesla", job: '^/careers/search/job/([^/]+-)?\d+'}
+      jobs.bytedance.com: {company: "ByteDance", job: '/position/\d+/detail'}
+      boeing.wd1.myworkdayjobs.com: {company: "The Boeing Company", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      rbc.wd3.myworkdayjobs.com: {company: "Royal Bank of Canada", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      nvidia.wd5.myworkdayjobs.com: {company: "NVIDIA", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      kla.wd1.myworkdayjobs.com: {company: "KLA", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jobs.apple.com: {company: "Apple", job: '/details/\d+'}
+      apply.careers.microsoft.com: {company: "Microsoft", job: '/careers/job/\d+'}
+      leidos.wd5.myworkdayjobs.com: {company: "Leidos", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      micron.wd1.myworkdayjobs.com: {company: "Micron Technology", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      psu.wd1.myworkdayjobs.com: {company: "Pennsylvania State University", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      intel.wd1.myworkdayjobs.com: {company: "Intel", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers-gdms.icims.com: {company: "General Dynamics Mission Systems", job: '^/jobs/\d+/'}
+      bah.wd1.myworkdayjobs.com: {company: "Booz Allen", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      metacareers.com: {company: "Meta", job: '^/(v2/)?(jobs|profile/job_details)/\d+'}
+      careers.jhuapl.edu: {company: "Johns Hopkins Applied Physics Laboratory", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      marvell.wd1.myworkdayjobs.com: {company: "Marvell", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      gevernova.wd5.myworkdayjobs.com: {company: "GE Vernova", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      qualcomm.eightfold.ai: {company: "Qualcomm", job: '/careers/job/\d+|[?&]pid=\d+'}
+      caci.wd1.myworkdayjobs.com: {company: "CACI", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      hpe.wd5.myworkdayjobs.com: {company: "Hewlett Packard Enterprise", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      bmo.wd3.myworkdayjobs.com: {company: "Bank of Montreal", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      amat.wd1.myworkdayjobs.com: {company: "Applied Materials", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      wd5.myworkdaysite.com: {company: "Microchip Technology", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      globalfoundries.wd1.myworkdayjobs.com: {company: "GlobalFoundries", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      td.wd3.myworkdayjobs.com: {company: "TD Bank", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.amd.com: {company: "AMD", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      gehc.wd5.myworkdayjobs.com: {company: "GE Healthcare", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jobs.keysight.com: {company: "Keysight Technologies", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      motorolasolutions.wd5.myworkdayjobs.com: {company: "Motorola", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cadence.wd1.myworkdayjobs.com: {company: "Cadence Design Systems", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      generalmotors.wd5.myworkdayjobs.com: {company: "General Motors", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      equipmentshare.com: {company: "EquipmentShare", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      ciena.wd5.myworkdayjobs.com: {company: "Ciena", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      analogdevices.wd1.myworkdayjobs.com: {company: "Analog Devices", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      disney.wd5.myworkdayjobs.com: {company: "The Walt Disney Company", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      manulife.wd3.myworkdayjobs.com: {company: "Manulife Financial", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.withwaymo.com: {company: "Waymo", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      cibc.wd3.myworkdayjobs.com: {company: "CIBC", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      gdit.wd5.myworkdayjobs.com: {company: "General Dynamics Information Technology", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jj.wd5.myworkdayjobs.com: {company: "Johnson & Johnson", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      pae.wd1.myworkdayjobs.com: {company: "Amentum", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      wd3.myworkdaysite.com: {company: "Magna", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      wd1.myworkdaysite.com: {company: "Wells Fargo", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      hp.wd5.myworkdayjobs.com: {company: "Hewlett Packard", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      visa.wd5.myworkdayjobs.com: {company: "Visa", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.garmin.com: {company: "Garmin", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      autodesk.wd1.myworkdayjobs.com: {company: "Autodesk", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      relx.wd3.myworkdayjobs.com: {company: "RELX", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.qorvo.com: {company: "Qorvo", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      aero.wd5.myworkdayjobs.com: {company: "The Aerospace Corporation", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers-sig.icims.com: {company: "Susquehanna International Group (SIG)", job: '^/jobs/\d+/'}
+      google.com: {company: "Google", job: '^/about/careers/applications/jobs/results/\d+'}
+      vanguard.wd5.myworkdayjobs.com: {company: "Vanguard", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      tmobile.wd1.myworkdayjobs.com: {company: "T-Mobile", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cvshealth.wd1.myworkdayjobs.com: {company: "CVS Health", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      utaustin.wd1.myworkdayjobs.com: {company: "University of Texas at Austin", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      avav.wd1.myworkdayjobs.com: {company: "AeroVironment", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      capitalone.wd12.myworkdayjobs.com: {company: "Capital One", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      apply.deloitte.com: {company: "Deloitte", job: '/careers/JobDetail/[^/]+/\d+'}
+      citi.wd5.myworkdayjobs.com: {company: "Citi", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jabil.wd5.myworkdayjobs.com: {company: "Jabil", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      rockwellautomation.wd1.myworkdayjobs.com: {company: "Rockwell Automation", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      fmr.wd1.myworkdayjobs.com: {company: "Fidelity Investments", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      salesforce.wd12.myworkdayjobs.com: {company: "Salesforce", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      higher.gs.com: {company: "Goldman Sachs", job: '^/roles/\d+'}
+      tamus.wd1.myworkdayjobs.com: {company: "Texas A&M University System", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cae.wd3.myworkdayjobs.com: {company: "CAE", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      asml.wd3.myworkdayjobs.com: {company: "ASML", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      sunlife.wd3.myworkdayjobs.com: {company: "Sun Life", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      tencent.wd1.myworkdayjobs.com: {company: "Tencent", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      aptiv.wd5.myworkdayjobs.com: {company: "Aptiv", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers-peraton.icims.com: {company: "Peraton", job: '^/jobs/\d+/'}
+      bpinternational.wd3.myworkdayjobs.com: {company: "BP", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      leonardocompany.wd3.myworkdayjobs.com: {company: "Leonardo", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      comcast.wd5.myworkdayjobs.com: {company: "Comcast", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      moog.wd5.myworkdayjobs.com: {company: "Moog ", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      homedepot.wd5.myworkdayjobs.com: {company: "The Home Depot", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      adobe.wd5.myworkdayjobs.com: {company: "Adobe", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      pg.wd5.myworkdayjobs.com: {company: "Procter & Gamble", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      johndeere.eightfold.ai: {company: "John Deere", job: '/careers/job/\d+|[?&]pid=\d+'}
+      flir.wd1.myworkdayjobs.com: {company: "Teledyne", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      draper.wd5.myworkdayjobs.com: {company: "Draper", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cisco.wd5.myworkdayjobs.com: {company: "Cisco", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      zipline.com: {company: "Zipline", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      nrel.wd5.myworkdayjobs.com: {company: "National Laboratory of the Rockies", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      nxp.wd3.myworkdayjobs.com: {company: "NXP Semiconductors", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      argonne.wd1.myworkdayjobs.com: {company: "Argonne National Laboratory", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      barclays.wd3.myworkdayjobs.com: {company: "Barclays", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      statestreet.wd1.myworkdayjobs.com: {company: "State Street", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      pnc.wd5.myworkdayjobs.com: {company: "PNC Financial Services", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      lseg.wd3.myworkdayjobs.com: {company: "LSEG", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      paloaltonetworks.wd5.myworkdayjobs.com: {company: "Palo Alto Networks", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.formlabs.com: {company: "Formlabs", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      costar.wd1.myworkdayjobs.com: {company: "CoStar Group", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      kbr.wd5.myworkdayjobs.com: {company: "KBR", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      walmart.wd504.myworkdayjobs.com: {company: "Walmart", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.rivian.com: {company: "Rivian", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      huntington.wd12.myworkdayjobs.com: {company: "Huntington Bancshares", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      abbott.wd5.myworkdayjobs.com: {company: "Abbott", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      zebra.wd501.myworkdayjobs.com: {company: "Zebra Technologies", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jobs.ea.com: {company: "Electronic Arts", job: '/careers/JobDetail/[^/]+/\d+'}
+      stryker.wd1.myworkdayjobs.com: {company: "Stryker", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      mmc.wd1.myworkdayjobs.com: {company: "Marsh", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      snc.wd1.myworkdayjobs.com: {company: "Sierra Nevada Corporation", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.westinghousenuclear.com: {company: "Westinghouse Electric Company", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      copart.wd12.myworkdayjobs.com: {company: "Copart", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      xcelenergy.wd1.myworkdayjobs.com: {company: "Xcel Energy", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      roche.wd3.myworkdayjobs.com: {company: "Genentech", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      bostonscientific.eightfold.ai: {company: "Boston Scientific", job: '/careers/job/\d+|[?&]pid=\d+'}
+      altera.wd1.myworkdayjobs.com: {company: "Altera", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      semtech.wd1.myworkdayjobs.com: {company: "Semtech", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      geaerospace.wd5.myworkdayjobs.com: {company: "GE Aerospace", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      rb.wd5.myworkdayjobs.com: {company: "The Federal Reserve System", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jobs.paccar.com: {company: "Paccar", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      pwc.wd3.myworkdayjobs.com: {company: "PricewaterhouseCoopers (PwC)", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      thales.wd3.myworkdayjobs.com: {company: "Thales", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cat.wd5.myworkdayjobs.com: {company: "Caterpillar Inc.", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jobs.intuit.com: {company: "Intuit", job: '^/job/[^/]+/[^/]+/\d+/\d+'}
+      career-schwab.icims.com: {company: "Charles Schwab", job: '^/jobs/\d+/'}
+      amgen.wd1.myworkdayjobs.com: {company: "Amgen", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      cox.wd1.myworkdayjobs.com: {company: "Cox", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      centific.wd1.myworkdayjobs.com: {company: "Centific", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.cisco.com: {company: "Cisco", job: '/job/\d+'}
+      selinc.wd1.myworkdayjobs.com: {company: "Schweitzer Engineering Laboratories", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      philips.wd3.myworkdayjobs.com: {company: "Philips", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      hitachi.wd1.myworkdayjobs.com: {company: "Hitachi", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      blueorigin.wd5.myworkdayjobs.com: {company: "Blue Origin", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.nrgenergy.com: {company: "NRG Energy", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      travelers.wd5.myworkdayjobs.com: {company: "Travelers", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      clearwateranalytics.wd1.myworkdayjobs.com: {company: "Clearwater Analytics", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      careers.tranetechnologies.com: {company: "Trane Technologies", job: '(?i)^/jobs?/\d{3,}|/job/[^/]+/\d{6,}|/(global|[a-z]{2})/[a-z]{2}/job/[A-Za-z0-9_-]+|[?&]gh_jid=\d+|/careers?/(jobs?/|details/)?\d{5,}|/jobdetail/[^/]+/\d+|/jobs/\d+/[^/]+'}
+      kiongroup.wd3.myworkdayjobs.com: {company: "KION Group", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      external-canoncareers.icims.com: {company: "Canon", job: '^/jobs/\d+/'}
+      expedia.wd108.myworkdayjobs.com: {company: "Expedia Group", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      alliance.wd3.myworkdayjobs.com: {company: "Nissan Global", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      medtronic.wd1.myworkdayjobs.com: {company: "Medtronic", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      lumentum.wd5.myworkdayjobs.com: {company: "Lumentum", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      myview.wd3.myworkdayjobs.com: {company: "Loblaw Companies", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      ag.wd3.myworkdayjobs.com: {company: "Airbus", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      jci.wd5.myworkdayjobs.com: {company: "Johnson Controls", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      ms.wd5.myworkdayjobs.com: {company: "Morgan Stanley", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      blackrock.wd1.myworkdayjobs.com: {company: "BlackRock", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      mastercard.wd1.myworkdayjobs.com: {company: "Mastercard", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      walmart.wd5.myworkdayjobs.com: {company: "Walmart", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      sec.wd3.myworkdayjobs.com: {company: "Samsung", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      paypal.wd1.myworkdayjobs.com: {company: "PayPal", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      paypal.eightfold.ai: {company: "PayPal", job: '/careers/job/\d+|[?&]pid=\d+'}
+      ghr.wd1.myworkdayjobs.com: {company: "Bank of America", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      twosigma.avature.net: {company: "Two Sigma", job: '(?i)/jobdetail/|[?&]jobid=\d+'}
+      accenture.wd103.myworkdayjobs.com: {company: "Accenture", job: '/job/(?:[^/]+/)?[^/]+_[A-Za-z0-9-]+$'}
+      morganstanley.eightfold.ai: {company: "Morgan Stanley", job: '/careers/job/\d+|[?&]pid=\d+'}
+      jobs.careers.microsoft.com: {company: "Microsoft", job: '/job/\d+'}
+      amazon.jobs: {company: "Amazon", job: '/jobs/\d+'}
+      explore.jobs.netflix.net: {company: "Netflix", job: '/careers/job/\d+'}
+      careers.bcg.com: {company: "Boston Consulting Group", job: '/job/\d+'}
+      bain.com: {company: "Bain & Company", job: '(?i)jobid=\d+|/careers/find-a-role/position/'}
+      mckinsey.com: {company: "McKinsey & Company", job: '^/careers/search-jobs/jobs/[^/]+-\d+'}
+      citadel.com: {company: "Citadel", job: '^/careers/details/[^/]+'}
+      citadelsecurities.com: {company: "Citadel Securities", job: '^/careers/details/[^/]+'}
+      uber.com: {company: "Uber", job: '/careers/list/\d+'}
+      careers.ibm.com: {company: "IBM", job: '(?i)jobid=\d+|/job/\d+'}
+      deshaw.com: {company: "D. E. Shaw", job: '^/careers/[^/]+-\d+'}
+      deshawindia.com: {company: "D. E. Shaw India", job: '(?i)/careers/[^/]*\d+'}
+      janestreet.com: {company: "Jane Street", job: '/position/\d+|/apply/\d+|[?&]gh_jid=\d+'}
+      portal.careers.hsbc.com: {company: "HSBC", job: '/careers/job/\d+'}
+      ibegin.tcs.com: {company: "TCS", job: '(?i)/jobs?/\d+|jobid=\d+'}
+      career.infosys.com: {company: "Infosys", job: '(?i)jobReferenceCode=|/jobdesc'}
+      careers.wipro.com: {company: "Wipro", job: '/(job|jobs)/[^/]*\d{5,}'}
+      careers.jio.com: {company: "Reliance Jio", job: '(?i)jobid=|/jobdetails?/'}
+      careers.jpmorgan.com: {company: "JPMorgan Chase", job: '/jobs?/\d+|/job/[^/]+/\d+'}
+      jobs.citi.com: {company: "Citi", job: '/job/[^/]+/[^/]+/\d+/\d+'}
+      careers.adobe.com: {company: "Adobe", job: '/job/[A-Z0-9-]+'}
+      careers.salesforce.com: {company: "Salesforce", job: '/jobs/jr\d+'}
+      nvidia.eightfold.ai: {company: "NVIDIA", job: '/careers/job/\d+'}
+      jobs.nvidia.com: {company: "NVIDIA", job: '/careers/job/\d+'}
+      careers.oracle.com: {company: "Oracle", job: '/job/\d+'}
+      careers.samsung.com: {company: "Samsung", job: '(?i)/job/|jobid='}
+      jobs.intel.com: {company: "Intel", job: '/job/[^/]+/\d+|/jobs/\d+'}
+      careers.blackrock.com: {company: "BlackRock", job: '/job/[^/]+/[^/]+/\d+/\d+'}
+      morganstanley.com: {company: "Morgan Stanley", job: '/careers/.*job.*\d{5,}'}
+      careers.paypal.com: {company: "PayPal", job: '/(job|jobs)/\d+'}
+      flipkartcareers.com: {company: "Flipkart", job: '(?i)jobdetails?/|jobid='}
+      careers.qualcomm.com: {company: "Qualcomm", job: '/careers/job/\d+'}
   global:
     label: Global job boards
     locations: all
     sites:
-      linkedin.com/jobs: {job: '/jobs/view/'}
-      indeed.com: {job: '(/viewjob|/rc/clk|/m/basecamp/viewjob|jk=)'}
-      glassdoor.com: {job: '(/job-listing/|/partner/jobListing)'}
-      monster.com: {job: '/job-openings/'}
-      ziprecruiter.com: {job: '/c/[^/]+/Job/'}
-      simplyhired.com: {job: '/job/'}
-      careerbuilder.com: {job: '/job/'}
-      dice.com: {job: '/job-detail/'}
-      builtin.com: {job: '/job/'}
-      welcometothejungle.com: {job: '/jobs/[^/]+$'}
-      ycombinator.com/companies: {job: '/companies/[^/]+/jobs/[^/]+'}
-      workatastartup.com: {job: '/jobs/\d+'}
+      linkedin.com: {job: '^/jobs/view/[^/?]*\d{6,}', canon: linkedin, hint: jobs view, free_queries: ['"linkedin.com/jobs/view" {q}', 'linkedin jobs view {q} hiring']}
+      indeed.com: {job: '^/(viewjob|rc/clk|m/viewjob)\?.*jk=[0-9a-f]{16}', canon: indeed, free_queries: ['indeed {q} vjk', '"viewjob" {q} indeed', 'indeed.com viewjob jk {q}']}
+      glassdoor.com: {job: '/job-listing/[^?]*JV_[A-Z0-9_]*\d|/partner/jobListing\.htm\?.*jobListingId=\d+', free_queries: ['glassdoor job-listing {q}']}
+      builtin.com: {job: '^/job/[^/]+/\d+'}
+      simplyhired.com: {job: '^/job/[A-Za-z0-9_-]{10,}'}
+      dice.com: {job: '^/job-detail/[0-9a-f-]{20,}'}
+      jobright.ai: {job: '^/jobs/info/[0-9a-f]{20,}'}
   remote:
     label: Remote job boards
-    locations: all
+    locations: [Remote]
     sites:
-      weworkremotely.com: {job: '/remote-jobs/[^/]+$'}
-      remoteok.com: {job: '/remote-jobs/\d+'}
-      remotive.com: {job: '/remote-jobs/[^/]+/[^/]+'}
-      himalayas.app: {job: '/companies/[^/]+/jobs/[^/]+'}
-      jobicy.com: {job: '/jobs/\d+'}
-      workingnomads.com: {job: '/jobs/[^/]+'}
-      remote.co: {job: '/job/'}
-      flexjobs.com: {job: '/publicjobs/'}
-      justremote.co: {job: '/remote-[^/]+-jobs/[^/]+'}
-      nodesk.co: {job: '/remote-jobs/[^/]+/$'}
+      weworkremotely.com: {job: '^/remote-jobs/[^/]+-[^/]+$'}
+      remoteok.com: {job: '^/remote-jobs/[^/]*\d{5,}'}
+      remotive.com: {job: '^/remote(-|/)jobs/[^/]+/[^/]+-\d+'}
+      himalayas.app: {job: '^/companies/[^/]+/jobs/[^/]+$'}
+      jobicy.com: {job: '^/jobs/\d+'}
+      workingnomads.com: {job: '^/jobs/[^/]+'}
+      remote.co: {job: '^/job-details/[^/]+'}
   india:
     label: India
     locations: [India]
     sites:
-      naukri.com: {job: 'job-listings-'}
-      internshala.com: {job: '/(internship|job)/detail/'}
-      foundit.in: {job: '/job/'}
-      instahyre.com: {job: '/job-\d+'}
-      cutshort.io: {job: '/job/'}
-      hirist.tech: {job: '/j/'}
-      iimjobs.com: {job: '/j/'}
-      unstop.com: {job: '/(jobs|internships)/[^/]+-\d+'}
-      apna.co: {job: '/job/'}
-      shine.com: {job: '/jobs/[^/]+/[^/]+/\d+'}
-      timesjobs.com: {job: 'job-detail'}
+      naukri.com: {job: '^/job-listings-[^/]+-\d{8,}', hint: job-listings, free_queries: ['"job-listings" {q} naukri', 'naukri job listings {q} fresher']}
+      internshala.com: {job: '^/(internship|job)/detail/[^/]+\d{6,}', hint: internship detail, free_queries: ['internshala "internship/detail" {q}', 'internshala {q} internship detail apply']}
+      foundit.in: {job: '^/job/[^/]+-\d{6,}', free_queries: ['foundit job {q}']}
+      instahyre.com: {job: '^/job-\d+-'}
+      cutshort.io: {job: '^/job/[^/]+-[A-Za-z0-9]{6,}'}
+      hirist.tech: {job: '^/j/[^/]+-\d{5,}'}
+      iimjobs.com: {job: '^/j/[^/]+-\d{5,}'}
+      unstop.com: {job: '^/(jobs|internships)/[^/]+-\d{5,}'}
+      shine.com: {job: '^/jobs/[^/]+/[^/]+/\d+'}
+      apna.co: {job: '^/job/[^/]+/[^/]+-\d+'}
+      timesjobs.com: {job: '(?i)job-detail/.*jobid-[A-Za-z0-9_-]+'}
+      freshersworld.com: {job: '^/jobs/[^/]+-\d{6,}'}
+      glassdoor.co.in: {job: '/job-listing/[^?]*JV_[A-Z0-9_]*\d|/partner/jobListing\.htm\?.*jobListingId=\d+', free_queries: ['glassdoor.co.in job-listing {q}']}
+      wellfound.com: {job: '^/jobs/\d+'}
   us_canada:
     label: US / Canada
-    locations: [US]
+    locations: [US/Canada]
     sites:
-      joinhandshake.com: {job: '/jobs/\d+'}
-      indeed.ca: {job: '(/viewjob|/rc/clk|jk=)'}
-      jobbank.gc.ca: {job: '/jobposting/\d+'}
+      joinhandshake.com: {job: '/jobs/\d{6,}'}
+      ziprecruiter.com: {job: '^/c/[^/]+/Job/[^/]+', free_queries: ['ziprecruiter {q} job']}
+      monster.com: {job: '^/job-openings/[^/]+--[0-9a-f-]{20,}'}
+      careerbuilder.com: {job: '^/job/[A-Z0-9]{10,}'}
+      usajobs.gov: {job: '^/job/\d+'}
+      jobbank.gc.ca: {job: '^/jobsearch/jobposting/\d+'}
+      workopolis.com: {job: '/jobsearch/viewjob/'}
+      ca.indeed.com: {job: '^/(viewjob|rc/clk|m/viewjob)\?.*jk=[0-9a-f]{16}', canon: indeed}
   uk_europe:
     label: UK / Europe
-    locations: [Europe]
+    locations: [UK/Europe]
     sites:
-      reed.co.uk: {job: '/jobs/[^/]+/\d+'}
-      totaljobs.com: {job: '/job/'}
-      cwjobs.co.uk: {job: '/job/'}
-      stepstone.de: {job: '/stellenangebote--'}
-      xing.com: {job: '/jobs/[^/]+-\d+'}
-      arbeitnow.com: {job: '/jobs/companies/'}
-      berlinstartupjobs.com: {job: '/[^/]+/[^/]+-\d+/?$'}
-      eu-startups.com: {job: '/job/'}
-      jobs.ch: {job: '/vacancies/detail/'}
-      jobindex.dk: {job: '/(vis-job|jobannonce)/'}
+      reed.co.uk: {job: '^/jobs/[^/]+/\d{6,}', free_queries: ['reed.co.uk jobs {q}']}
+      totaljobs.com: {job: '^/job/[^/]+/[^/]+-job\d+'}
+      cwjobs.co.uk: {job: '^/job/[^/]+/[^/]+-job\d+'}
+      stepstone.de: {job: '^/stellenangebote--[^/]+-\d+'}
+      welcometothejungle.com: {job: '/companies/[^/]+/jobs/[^/]+'}
+      arbeitnow.com: {job: '^/jobs/companies/[^/]+/[^/]+'}
+      jobs.ch: {job: '^/[a-z]{2}/vacancies/detail/[0-9a-f-]{20,}'}
+      berlinstartupjobs.com: {job: '^/[^/]+/[^/]+-\d+/?$'}
+      euraxess.ec.europa.eu: {job: '^/jobs/\d+'}
+      jobs.ac.uk: {job: '^/job/[A-Z0-9]+/'}
+      gradcracker.com: {job: '/hub/\d+/[^/]+/(graduate-job|work-placement-internship)/\d+'}
+      targetjobs.co.uk: {job: '/[^/]+/\d{5,}'}
+      ratemyplacement.co.uk: {job: '^/jobs/\d+/'}
   middle_east:
     label: Middle East
-    locations: []
+    locations: [Middle East]
     sites:
-      bayt.com: {job: '/job/'}
-      naukrigulf.com: {job: '-jid-'}
-      gulftalent.com: {job: '/jobs/[^/]+-\d+'}
+      bayt.com: {job: '/job/[^/]*-\d{6,}', free_queries: ['bayt job {q}']}
+      naukrigulf.com: {job: '-jid-\d+', free_queries: ['naukrigulf {q} jid']}
+      gulftalent.com: {job: '/jobs/[^/]+-\d{5,}'}
+      dubizzle.com: {job: '/jobs/[^/]+/[^/]+/\d{4}/'}
+      gulfjobs.com: {job: '/job/[^/]+-\d{5,}'}
   apac:
     label: APAC
-    locations: []
+    locations: [APAC]
     sites:
-      seek.com.au: {job: '/job/\d+'}
-      seek.co.nz: {job: '/job/\d+'}
-      jobstreet.com: {job: '/job/'}
-      jobsdb.com: {job: '/job/'}
-      mycareersfuture.gov.sg: {job: '/job/'}
-      wantedly.com: {job: '/projects/\d+'}
-      glints.com: {job: '/opportunities/jobs/'}
+      seek.com.au: {job: '^/job/\d{6,}', free_queries: ['seek.com.au job {q}']}
+      seek.co.nz: {job: '^/job/\d{6,}'}
+      jobstreet.com: {job: '/job/\d{6,}'}
+      mycareersfuture.gov.sg: {job: '^/job/[^/]+/[^/]+-[0-9a-f]{20,}'}
+      glints.com: {job: '/opportunities/jobs/[^/]+/[0-9a-f-]{20,}'}
+      kalibrr.com: {job: '/c/[^/]+/jobs/\d+'}
+      jobsdb.com: {job: '/job/\d{6,}'}
+      104.com.tw: {job: '^/job/[A-Za-z0-9]{5,}'}
   latam_africa:
     label: LatAm / Africa
-    locations: []
+    locations: [LatAm/Africa]
     sites:
-      computrabajo.com: {job: '/ofertas-de-trabajo/oferta-'}
-      bumeran.com: {job: '/empleos/'}
-      jobberman.com: {job: '/listings/'}
-      pnet.co.za: {job: '/jobs--'}
-
-people_sources:
-  linkedin: [linkedin.com/in]
-  xing: [xing.com/profile]
-  wantedly: [wantedly.com/id]
-  maimai: [maimai.cn]
-  github: [github.com]
-  x: [x.com, twitter.com]
-  profiles: [wellfound.com/u, read.cv, polywork.com]
-  blogs: [medium.com, dev.to, substack.com, hashnode.dev]
-  events: [sessionize.com, meetup.com, confengine.com]
+      computrabajo.com: {job: '/ofertas-de-trabajo/oferta-de-trabajo-de-[^/]+-[0-9A-F]{20,}'}
+      getonbrd.com: {job: '^/jobs/[^/]+/[^/]+'}
+      jobberman.com: {job: '^/listings/[^/]+-[a-z0-9]{5,}'}
+      pnet.co.za: {job: '/jobs--[^/]+-\d+-inline\.html'}
+      brightermonday.co.ke: {job: '^/listings/[^/]+-[a-z0-9]{5,}'}
+      bumeran.com.ar: {job: '/empleos/[^/]+-\d{6,}\.html'}
+      vagas.com.br: {job: '^/vagas/v\d+'}

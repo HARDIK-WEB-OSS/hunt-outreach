@@ -18,9 +18,9 @@ set PY=.venv\Scripts\python.exe
 echo Installing Python packages...
 %PY% -m pip install --quiet --disable-pip-version-check -r requirements.txt || goto :fail
 
-echo Installing the Playwright browser for Auto-fill apply...
+echo Installing the Playwright browser for the apply bot...
 %PY% -m playwright install chromium
-if errorlevel 1 echo WARNING: Playwright browser install failed. Everything works except Auto-fill apply.
+if errorlevel 1 echo WARNING: Playwright browser install failed. Everything works except the apply bot.
 
 %PY% scripts\ensure_env.py || goto :fail
 

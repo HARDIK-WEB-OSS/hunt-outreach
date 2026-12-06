@@ -38,6 +38,12 @@ def send(dry_run=False, limit=None, log=print, stop=lambda: False):
     rows = [r for r in rows if not (r["parent_id"] and con.execute(
         "SELECT 1 FROM drafts WHERE id=? AND (replied=1 OR bounced=1)", (r["parent_id"],)).fetchone())]
     rows = rows[:budget]
+    last = con.execute("SELECT bounced FROM drafts WHERE status IN ('sent','failed') ORDER BY id DESC LIMIT 40").fetchall()
+    bounced = sum(r[0] for r in last)
+    if bounced >= 3 and bounced / max(1, len(last)) > 0.05:
+        log(f"STOP: {bounced} of your last {len(last)} emails bounced. Sending more would hurt your Gmail reputation "
+            "and push your mail into spam. Remove unverified addresses, then try tomorrow.")
+        return
     log(f"send: cap today={budget + sent_today}, already sent={sent_today}, sending now={len(rows)}")
     if not rows:
         return
